@@ -243,3 +243,18 @@ describe('lazy', () => {
     expect(await Promise.all([get(), get()])).toEqual([1, 1]);
   });
 });
+
+describe('createApp: reposts', () => {
+  it('saves the original when the like names the repost', async () => {
+    const { app, deps, sink } = await setup();
+    const ORIGINAL = '1999999999999999999';
+    const originalNode = rawTweet({ rest_id: ORIGINAL, legacy: { full_text: 'original', favorited: false, extended_entities: { media: [photoEntity('11', 'A.jpg')] } } });
+    const repostNode = rawTweet({ legacy: { full_text: 'RT @x: orig…', favorited: false, retweeted_status_result: { result: originalNode } } });
+    // The extractor yields the repost and then the nested original.
+    await deps.onPostsSeen({ tabId: 3, cookieStoreId: 'c1', nodes: [repostNode, originalNode], seenAt: '2026-12-29T09:00:00Z' });
+    await deps.onLikeObserved({ postId: ID, tabId: 3, cookieStoreId: 'c1', requestId: 'r1', observedAt: '2026-12-29T09:00:05Z' });
+    await app.worker.drain();
+    expect(sink.calls.find((c) => c.kind === 'post')!.path).toBe(`XArchive/posts/${ORIGINAL}/post.json`);
+    expect(sink.calls.map((c) => c.kind).sort()).toEqual(['media', 'post']);
+  });
+});

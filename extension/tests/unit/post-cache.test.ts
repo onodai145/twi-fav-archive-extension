@@ -13,6 +13,12 @@ function make(opts: { ttlMs?: number; max?: number } = {}) {
 }
 
 describe('PostCache', () => {
+  it('finds a reposted post by the original id and by the repost id', async () => {
+    const { cache } = make();
+    await cache.putMany(1, [{ ...seenPost(id(1)), repostId: id(2) }]);
+    expect((await cache.get(1, id(1)))?.post.post_id).toBe(id(1));
+    expect((await cache.get(1, id(2)))?.post.post_id).toBe(id(1));
+  });
   it('returns a cached post, text included, for the same tab only', async () => {
     const { cache } = make();
     await cache.putMany(1, [seenPost(id(1))]);

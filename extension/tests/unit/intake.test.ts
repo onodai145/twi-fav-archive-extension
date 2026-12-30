@@ -294,3 +294,62 @@ describe('missing data diagnostics', () => {
     expect(await jobIds(db)).toEqual([`post:${ID}`]);
   });
 });
+
+describe('reposts', () => {
+  const REPOST = '2000000000000000009';
+  const reposted = (favorited: boolean | null = null): SeenPost => ({ ...seenPost(ID, { media: [media('m1')] }, favorited), repostId: REPOST });
+  const cap = (id: string) => captureKey('firefox-default', id);
+  const show = (deps: IntakeDeps, seen: SeenPost[]) =>
+    handlePostsSeen(deps, { tabId: 1, cookieStoreId: 'firefox-default', seen });
+
+  it('saves a like on a repost under the original id, once', async () => {
+    const { db, cache, like } = await setup();
+    await cache.putMany(1, [reposted()]);
+    expect(await like(REPOST)).toBe('created');
+    expect(await jobIds(db)).toEqual([`media:${ID}:m1`, `post:${ID}`]);
+    expect(await db.get('captures', cap(ID))).toMatchObject({ unresolved: false, post_id: ID });
+    expect(await db.get('captures', cap(REPOST))).toBeUndefined();
+    expect(await db.get('posts', postKey(REPOST))).toBeUndefined();
+    expect(await like(ID)).toBe('already_captured');
+    expect(await like(REPOST)).toBe('already_captured');
+  });
+
+  it('resolves a repost liked before it was cached', async () => {
+    const { db, deps, like } = await setup();
+    expect(await like(REPOST)).toBe('unresolved');
+    expect(await show(deps, [reposted(true), seenPost(ID, { media: [media('m1')] }, true)])).toBe(1);
+    expect(await jobIds(db)).toEqual([`media:${ID}:m1`, `post:${ID}`]);
+    expect(await db.get('captures', cap(ID))).toMatchObject({ unresolved: false, first_detected_at: '2026-12-29T09:00:30Z' });
+    expect(await db.get('captures', cap(REPOST))).toBeUndefined();
+    expect(await db.get('posts', postKey(REPOST))).toBeUndefined();
+  });
+
+  it('clears the unresolved repost when the like is repeated with the post cached', async () => {
+    const { db, cache, like } = await setup();
+    await like(REPOST);
+    await cache.putMany(1, [reposted()]);
+    expect(await like(REPOST)).toBe('resolved');
+    expect(await db.get('captures', cap(REPOST))).toBeUndefined();
+    expect(await db.get('posts', postKey(REPOST))).toBeUndefined();
+  });
+
+  it('only drops the leftover when the original was already saved', async () => {
+    const { db, cache, deps, like } = await setup();
+    await like(REPOST);
+    await cache.putMany(1, [seenPost(ID, { media: [media('m1')] })]);
+    await like(ID);
+    const before = await db.getAll('jobs');
+    await show(deps, [reposted(true)]);
+    expect(await db.getAll('jobs')).toEqual(before);
+    expect(await db.get('captures', cap(REPOST))).toBeUndefined();
+    expect(await db.get('posts', postKey(REPOST))).toBeUndefined();
+  });
+
+  it('drops a repost of a text-only post when those are not saved', async () => {
+    const { db, deps, like } = await setup({ saveTextOnly: false });
+    await like(REPOST);
+    await show(deps, [{ ...seenPost(ID, {}, true), repostId: REPOST }]);
+    expect(await db.getAll('captures')).toEqual([]);
+    expect(await db.getAll('posts')).toEqual([]);
+  });
+});

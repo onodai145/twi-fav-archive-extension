@@ -53,10 +53,13 @@ export class PostCache {
       let index = await this.loadIndex();
       const items: Record<string, unknown> = {};
       for (const sp of posts) {
-        const key = this.keyOf(tabId, sp.post.post_id);
-        index = index.filter((e) => e.key !== key);
-        index.push({ key, tabId, ts: now });
-        items[key] = sp;
+        // A like on a repost names the repost's id, so the original is indexed under both.
+        for (const id of sp.repostId ? [sp.post.post_id, sp.repostId] : [sp.post.post_id]) {
+          const key = this.keyOf(tabId, id);
+          index = index.filter((e) => e.key !== key);
+          index.push({ key, tabId, ts: now });
+          items[key] = sp;
+        }
       }
       const evicted: string[] = [];
       index = index.filter((e) => {

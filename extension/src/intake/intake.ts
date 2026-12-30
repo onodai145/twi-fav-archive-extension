@@ -83,26 +83,32 @@ export async function handleLikeObserved(deps: IntakeDeps, ev: LikeEvent): Promi
   const seen = await deps.cache.get(ev.tabId, ev.postId); // non-IndexedDB await: do it before opening the transaction
   const now = deps.now();
   const cookie = ev.cookieStoreId ?? 'default';
-  const capKey = captureKey(cookie, ev.postId);
+  // A like on a repost is a like on the original, so everything is recorded under the original's id.
+  const postId = seen?.post.post_id ?? ev.postId;
+  const capKey = captureKey(cookie, postId);
 
   const tx = intakeTx(deps.db);
+  // The repost's id may hold an unresolved capture from a like that arrived before the post was cached.
+  const leftover = postId === ev.postId ? undefined : await tx.objectStore('captures').get(captureKey(cookie, ev.postId));
+  const stale = leftover?.unresolved ? leftover : undefined;
+  if (stale) await dropUnresolved(tx, stale);
   const existing = await tx.objectStore('captures').get(capKey);
   if (existing && !existing.unresolved) {
     await tx.done;
     return 'already_captured';
   }
-  const postRec = await tx.objectStore('posts').get(postKey(ev.postId));
+  const postRec = await tx.objectStore('posts').get(postKey(postId));
   const alreadySaved = !!postRec?.post; // saved earlier from another container
   if (!seen && !alreadySaved) {
     if (!existing) {
       await tx.objectStore('captures').put({
-        key: capKey, cookie_store_id: cookie, post_id: ev.postId, source: 'like_event',
+        key: capKey, cookie_store_id: cookie, post_id: postId, source: 'like_event',
         first_detected_at: ev.observedAt, unresolved: true,
       });
     }
     if (!postRec) {
       await tx.objectStore('posts').put({
-        key: postKey(ev.postId), post_id: ev.postId, post: null, status: 'unresolved',
+        key: postKey(postId), post_id: postId, post: null, status: 'unresolved',
         result_seq: 0, last_result: null, created_at: now.toISOString(), updated_at: now.toISOString(),
       });
     }
@@ -119,13 +125,13 @@ export async function handleLikeObserved(deps: IntakeDeps, ev: LikeEvent): Promi
     await writePostGraph(tx, { ...seen.post, like_observed_at: ev.observedAt }, settings, now.toISOString(), now.getTime());
   }
   await tx.objectStore('captures').put({
-    key: capKey, cookie_store_id: cookie, post_id: ev.postId, source: 'like_event',
-    first_detected_at: existing?.first_detected_at ?? ev.observedAt, unresolved: false,
+    key: capKey, cookie_store_id: cookie, post_id: postId, source: 'like_event',
+    first_detected_at: existing?.first_detected_at ?? stale?.first_detected_at ?? ev.observedAt, unresolved: false,
   });
   await tx.done;
   if (!captured) return 'already_captured';
   reportGaps(deps, seen);
-  return existing ? 'resolved' : 'created';
+  return existing || stale ? 'resolved' : 'created';
 }
 
 /**
@@ -159,22 +165,37 @@ async function resolveSeen(deps: IntakeDeps, s: SeenPost, cookie: string, settin
   const tx = intakeTx(deps.db);
   let captured = false;
   try {
-    const cap = await tx.objectStore('captures').get(captureKey(cookie, s.post.post_id));
-    if (!cap || !cap.unresolved) {
+    const captures = tx.objectStore('captures');
+    const postId = s.post.post_id;
+    const found = await captures.get(captureKey(cookie, postId));
+    const viaRepost = s.repostId ? await captures.get(captureKey(cookie, s.repostId)) : undefined;
+    const own = found?.unresolved ? found : undefined;
+    const reposted = viaRepost?.unresolved ? viaRepost : undefined;
+    const pending = own ?? reposted;
+    if (!pending) {
       await tx.done;
       return false;
+    }
+    if (reposted) await dropUnresolved(tx, reposted);
+    if (found && !own) {
+      // The original was already handled: only the leftover repost had to go.
+      await tx.done;
+      return true;
     }
     if (skippedBySetting(s.post, settings)) {
-      await dropUnresolved(tx, cap);
+      if (own) await dropUnresolved(tx, own);
       await tx.done;
       return false;
     }
-    const postRec = await tx.objectStore('posts').get(postKey(s.post.post_id));
+    const postRec = await tx.objectStore('posts').get(postKey(postId));
     captured = !postRec?.post;
     if (captured) {
-      await writePostGraph(tx, { ...s.post, like_observed_at: cap.first_detected_at }, settings, now.toISOString(), now.getTime());
+      await writePostGraph(tx, { ...s.post, like_observed_at: pending.first_detected_at }, settings, now.toISOString(), now.getTime());
     }
-    await tx.objectStore('captures').put({ ...cap, unresolved: false });
+    await captures.put({
+      key: captureKey(cookie, postId), cookie_store_id: cookie, post_id: postId, source: 'like_event',
+      first_detected_at: pending.first_detected_at, unresolved: false,
+    });
     await tx.done;
   } catch (e) {
     // Without this, the records written before the error would be committed.
