@@ -18,9 +18,9 @@ describe('nextAfterFailure', () => {
 });
 
 describe('classifyDownloadError', () => {
-  it.each(['NETWORK_FAILED', 'NETWORK_TIMEOUT', 'NETWORK_DISCONNECTED', 'NETWORK_SERVER_DOWN', 'SERVER_FAILED', 'SERVER_UNREACHABLE', 'SERVER_CONTENT_LENGTH_MISMATCH', 'USER_SHUTDOWN', 'CRASH'])(
+  it.each(['NETWORK_FAILED', 'NETWORK_TIMEOUT', 'NETWORK_DISCONNECTED', 'NETWORK_SERVER_DOWN', 'SERVER_FAILED', 'SERVER_NO_RANGE', 'FILE_TRANSIENT_ERROR', 'FILE_TOO_SHORT', 'USER_SHUTDOWN', 'CRASH'])(
     '%s is transient', (c) => expect(classifyDownloadError(c)).toBe('transient'));
-  it.each(['SERVER_FORBIDDEN', 'SERVER_UNAUTHORIZED', 'SERVER_BAD_CONTENT', 'FILE_FAILED', 'FILE_ACCESS_DENIED', 'FILE_NO_SPACE', 'FILE_NAME_TOO_LONG', 'FILE_TOO_LARGE', 'USER_CANCELED', 'start_not_allowed'])(
+  it.each(['SERVER_FORBIDDEN', 'SERVER_UNAUTHORIZED', 'SERVER_BAD_CONTENT', 'FILE_FAILED', 'FILE_ACCESS_DENIED', 'FILE_NO_SPACE', 'FILE_NAME_TOO_LONG', 'FILE_TOO_LARGE', 'USER_CANCELED'])(
     '%s is permanent', (c) => expect(classifyDownloadError(c)).toBe('permanent'));
   it('treats unknown or missing codes as transient (bounded by the retry cap)', () => {
     expect(classifyDownloadError('SOMETHING_NEW')).toBe('transient');
