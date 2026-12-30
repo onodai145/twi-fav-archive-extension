@@ -1,6 +1,7 @@
 import { validateMediaUrl } from '../archive/paths';
 import type { Post, PostMedia, SeenPost } from '../archive/types';
 import type { PostCache } from '../cache/post-cache';
+import type { DiagnosticEvent } from '../diagnostics/types';
 import { captureKey, intakeTx, jobIds, mediaKey, newJob, postKey, type ArchiveDb, type IntakeTx } from '../storage/db';
 import type { Settings } from '../storage/settings';
 
@@ -9,6 +10,7 @@ export interface IntakeDeps {
   cache: PostCache;
   getSettings(): Promise<Settings>;
   now(): Date;
+  onDiagnostic(d: DiagnosticEvent): void | Promise<void>;
 }
 export type IntakeOutcome = 'disabled' | 'created' | 'unresolved' | 'already_captured' | 'resolved' | 'skipped_by_setting';
 
@@ -28,6 +30,20 @@ const isExcluded = (m: PostMedia, s: Settings): boolean => {
 };
 
 const skippedBySetting = (post: Post, s: Settings): boolean => post.media.length === 0 && !s.saveTextOnly;
+
+/** Never throws: a failing diagnostic sink must not break intake. */
+function report(deps: IntakeDeps, d: DiagnosticEvent): void {
+  try {
+    Promise.resolve(deps.onDiagnostic(d)).catch(() => undefined);
+  } catch {
+    // nothing left to report to
+  }
+}
+
+/** Call after the capture is committed. Carries the code only: no text, URL, name or id. */
+function reportGaps(deps: IntakeDeps, seen: SeenPost): void {
+  for (const kind of seen.gaps ?? []) report(deps, { kind });
+}
 
 /** Writes the post, its media and its jobs. Job ids are deterministic, so re-running is idempotent. */
 async function writePostGraph(tx: IntakeTx, post: Post, settings: Settings, nowIso: string, nowMs: number): Promise<void> {
@@ -100,6 +116,7 @@ export async function handleLikeObserved(deps: IntakeDeps, ev: LikeEvent): Promi
   });
   await tx.done;
   if (alreadySaved) return 'already_captured';
+  reportGaps(deps, seen);
   return existing ? 'resolved' : 'created';
 }
 
@@ -127,11 +144,13 @@ export async function handlePostsSeen(
       continue;
     }
     const postRec = await tx.objectStore('posts').get(postKey(s.post.post_id));
-    if (!postRec?.post) {
+    const captured = !postRec?.post;
+    if (captured) {
       await writePostGraph(tx, { ...s.post, like_observed_at: cap.first_detected_at }, settings, now.toISOString(), now.getTime());
     }
     await tx.objectStore('captures').put({ ...cap, unresolved: false });
     await tx.done;
+    if (captured) reportGaps(deps, s);
     resolved += 1;
   }
   return resolved;

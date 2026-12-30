@@ -98,6 +98,47 @@ describe('normalizeTweet', () => {
     const n = rawTweet({ legacy: { extended_entities: { media: [photoEntity('50', 'M.jpg'), v] } } });
     expect(normalizeTweet(n, AT)!.post.media.map((m) => m.type)).toEqual(['photo', 'video']);
   });
+  describe('gaps', () => {
+    const TCO = 'https://t.co/AbC123';
+    const gapsOf = (over: Record<string, unknown>) => normalizeTweet(rawTweet(over), AT)!.gaps;
+    const note = (text: string, urls?: unknown) => ({
+      note_tweet: { note_tweet_results: { result: { text, ...(urls ? { entity_set: { urls } } : {}) } } },
+    });
+    const url = { url: TCO, expanded_url: 'https://example.com/a' };
+
+    it('is empty for a complete post', () => {
+      expect(gapsOf({})).toEqual([]);
+      expect(gapsOf({ legacy: { full_text: `see ${TCO}`, entities: { urls: [url] } } })).toEqual([]);
+    });
+    it.each([
+      ['no urls key', { hashtags: [] }],
+      ['another url only', { urls: [{ ...url, url: 'https://t.co/Other1' }] }],
+      ['an entry without an expanded URL', { urls: [{ url: TCO }] }],
+      ['malformed entries', { urls: [null, 'x', { url: 5 }] }],
+      ['a malformed list', { urls: {} }],
+    ])('reports a t.co link in the text with %s', (_n, entities) => {
+      expect(gapsOf({ legacy: { full_text: `see ${TCO}`, entities } })).toEqual(['missing_links']);
+    });
+    it('does not flag the link that an ordinary media post carries in its text', () => {
+      const photo = { ...photoEntity('11', 'A.jpg'), url: TCO };
+      expect(gapsOf({ legacy: { full_text: `hi ${TCO}`, entities: { media: [photo] }, extended_entities: { media: [photo] } } })).toEqual([]);
+      expect(gapsOf({ legacy: { full_text: `hi ${TCO}`, entities: { media: [photo] } } })).toEqual([]);
+      expect(gapsOf({ legacy: { full_text: `hi ${TCO}`, entities: {}, extended_entities: { media: [null, photo] } } })).toEqual([]);
+    });
+    it('checks a long post against its own entities', () => {
+      const legacy = { full_text: `cut ${TCO}`, entities: { urls: [url] } };
+      expect(gapsOf({ legacy, ...note(`long ${TCO}`, [url]) })).toEqual([]);
+      expect(gapsOf({ legacy, ...note(`long ${TCO}`) })).toEqual(['missing_links']);
+      // Only the text that is used counts.
+      expect(gapsOf({ legacy: { full_text: `cut ${TCO}`, entities: {} }, ...note('long, no link') })).toEqual([]);
+    });
+    it('reports an unreadable screen name or display name', () => {
+      const user = (legacy: unknown) => ({ core: { user_results: { result: { rest_id: '9', legacy } } } });
+      expect(gapsOf({ core: undefined })).toEqual(['missing_author']);
+      expect(gapsOf(user({ name: 'N' }))).toEqual(['missing_author']);
+      expect(gapsOf(user({ screen_name: 'n' }))).toEqual(['missing_author']);
+    });
+  });
   it('does not throw on malformed media containers', () => {
     for (const media of [{}, 'x']) {
       const n = rawTweet({ legacy: { extended_entities: { media } } });

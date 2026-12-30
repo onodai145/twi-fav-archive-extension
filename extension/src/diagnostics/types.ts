@@ -7,6 +7,8 @@ export type DiagnosticKind =
   | 'filter_create_failed'
   | 'like_without_id'
   | 'like_unconfirmed'
+  | 'missing_links'
+  | 'missing_author'
   | 'listener_error';
 
 export interface DiagnosticEvent {

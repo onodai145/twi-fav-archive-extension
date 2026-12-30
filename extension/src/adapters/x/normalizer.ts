@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { MIME_BY_EXT, validateMediaUrl } from '../../archive/paths';
-import { PLATFORM, SCHEMA_VERSION, type MediaType, type Post, type PostMedia, type SeenPost } from '../../archive/types';
+import { PLATFORM, SCHEMA_VERSION, type MediaType, type Post, type PostGap, type PostMedia, type SeenPost } from '../../archive/types';
 import type { RawNode } from './extractor';
 
 const MONTHS: Record<string, number> = {
@@ -59,6 +59,18 @@ function normalizeMedia(m: RawNode, position: number): PostMedia {
   return { ...base, source_url: v.url, mime_type: MIME_BY_EXT[v.ext], status: 'queued' };
 }
 
+const listOf = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+
+/** True if the text holds a t.co link that neither the URL entities (with a target) nor the media entities explain. */
+function hasUnexplainedLink(text: string | null, urlEntities: unknown, legacy: RawNode): boolean {
+  const known = new Set<unknown>();
+  for (const u of listOf(urlEntities) as (RawNode | null)[]) if (nonEmpty(u?.expanded_url)) known.add(u?.url);
+  for (const m of [...listOf(legacy.entities?.media), ...listOf(legacy.extended_entities?.media)] as (RawNode | null)[]) {
+    known.add(m?.url);
+  }
+  return (text?.match(/https:\/\/t\.co\/[A-Za-z0-9]+/g) ?? []).some((link) => !known.has(link));
+}
+
 /** Maps one raw tweet node to the shared Post model. Unknown values stay null; nothing is invented. */
 export function normalizeTweet(node: RawNode, capturedAt: string): SeenPost | null {
   const id = node.rest_id;
@@ -111,5 +123,10 @@ export function normalizeTweet(node: RawNode, capturedAt: string): SeenPost | nu
     tags: [],
     media: rawMedia.map((m, i) => normalizeMedia(m, i + 1)),
   };
-  return { post, favorited: typeof l.favorited === 'boolean' ? l.favorited : null };
+  // The entities must come from the same object as the text.
+  const urlEntities: unknown = typeof note?.text === 'string' ? note.entity_set?.urls : l.entities?.urls;
+  const gaps: PostGap[] = [];
+  if (hasUnexplainedLink(text, urlEntities, l)) gaps.push('missing_links');
+  if (!username || !display) gaps.push('missing_author');
+  return { post, favorited: typeof l.favorited === 'boolean' ? l.favorited : null, gaps };
 }

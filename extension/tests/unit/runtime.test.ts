@@ -72,6 +72,25 @@ describe('createApp: end to end through the detector callbacks', () => {
   });
 });
 
+describe('createApp: missing data diagnostics', () => {
+  it('counts what could not be read from a captured post, without writing it to post.json', async () => {
+    const { app, deps, sink } = await setup();
+    const node = rawTweet({ core: undefined, legacy: { full_text: 'see https://t.co/AbC123', favorited: false, entities: {} } });
+    await deps.onPostsSeen({ tabId: 3, cookieStoreId: 'c1', nodes: [node], seenAt: '2026-12-29T09:00:00Z' });
+    await deps.onLikeObserved({ postId: ID, tabId: 3, cookieStoreId: 'c1', requestId: 'r1', observedAt: '2026-12-29T09:00:05Z' });
+    await app.worker.drain();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(await app.handleUiRequest({ type: 'getSummary' })).toMatchObject({
+      ok: true, data: { counters: { 'diag:missing_links': 1, 'diag:missing_author': 1 } },
+    });
+    const events = (await app.handleUiRequest({ type: 'getEvents' })) as { data: { op: unknown; detail: unknown }[] };
+    expect(events.data.map((e) => [e.op, e.detail])).toEqual([[null, null], [null, null]]);
+    const postJson = JSON.stringify(sink.calls.find((c) => c.kind === 'post')!.payload);
+    expect(postJson).toContain('https://t.co/AbC123');
+    expect(postJson).not.toMatch(/gaps|missing_/);
+  });
+});
+
 describe('createApp: UI requests', () => {
   it('reads and saves settings, validating through normalizeSettings', async () => {
     const { app } = await setup();

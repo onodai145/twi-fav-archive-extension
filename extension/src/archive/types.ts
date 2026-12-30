@@ -45,10 +45,14 @@ export interface Post {
   media: PostMedia[];
 }
 
+/** Data the response should have held but that could not be read. Reported in diagnostics, never archived. */
+export type PostGap = 'missing_links' | 'missing_author';
+
 /** A normalized post plus whether the viewer had already liked it (legacy.favorited). */
 export interface SeenPost {
   post: Post;
   favorited: boolean | null;
+  gaps?: PostGap[];
 }
 
 export interface ResultSnapshot {

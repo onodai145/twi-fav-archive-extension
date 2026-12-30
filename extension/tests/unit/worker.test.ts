@@ -24,7 +24,7 @@ async function setup(settings: Partial<Settings> = {}) {
   const clock = { t: 1_000_000 };
   const full = { ...DEFAULT_SETTINGS, ...settings };
   const getSettings = async () => full;
-  const intake: IntakeDeps = { db, cache, getSettings, now: () => new Date(clock.t) };
+  const intake: IntakeDeps = { db, cache, getSettings, now: () => new Date(clock.t), onDiagnostic: () => undefined };
   const worker = createWorker({ db, sink, getSettings, now: () => clock.t });
   const like = async (media: PostMedia[] = [photo('m1')], postId = ID) => {
     await cache.putMany(1, [seenPost(postId, { media })]);

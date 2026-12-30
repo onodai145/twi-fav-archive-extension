@@ -61,7 +61,7 @@ export function createApp(deps: AppDeps): App {
   const getSettings = () => loadSettings(deps.local);
   const cache = new PostCache(deps.session);
   const diagnostics = new Diagnostics(db, deps.now);
-  const intake: IntakeDeps = { db, cache, getSettings, now: deps.now };
+  const intake: IntakeDeps = { db, cache, getSettings, now: deps.now, onDiagnostic: (d) => diagnostics.record(d) };
   const worker = createWorker({ db, sink: deps.sink, getSettings, now: () => deps.now().getTime() });
 
   const safe = (p: Promise<unknown>): void => {

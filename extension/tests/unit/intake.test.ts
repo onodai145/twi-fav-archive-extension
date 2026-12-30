@@ -1,9 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { PostCache } from '../../src/cache/post-cache';
 import { handleLikeObserved, handlePostsSeen, type IntakeDeps } from '../../src/intake/intake';
+import type { DiagnosticEvent } from '../../src/diagnostics/types';
 import { captureKey, postKey } from '../../src/storage/db';
 import { DEFAULT_SETTINGS, type Settings } from '../../src/storage/settings';
-import type { PostMedia } from '../../src/archive/types';
+import type { PostMedia, SeenPost } from '../../src/archive/types';
 import { seenPost } from '../helpers/builders';
 import { MemoryStore } from '../helpers/memory-store';
 import { testDb } from '../helpers/test-db';
@@ -17,12 +18,14 @@ const media = (id: string, over: Partial<PostMedia> = {}): PostMedia => ({
 async function setup(settings: Partial<Settings> = {}) {
   const db = await testDb();
   const cache = new PostCache(new MemoryStore());
+  const diags: DiagnosticEvent[] = [];
   const deps: IntakeDeps = {
+    onDiagnostic: (d) => { diags.push(d); },
     db, cache, getSettings: async () => ({ ...DEFAULT_SETTINGS, ...settings }), now: () => new Date('2026-12-29T09:01:00Z'),
   };
   const like = (postId = ID, cookieStoreId: string | null = 'firefox-default') =>
     handleLikeObserved(deps, { postId, tabId: 1, cookieStoreId, requestId: 'r', observedAt: '2026-12-29T09:00:30Z' });
-  return { db, cache, deps, like };
+  return { db, cache, deps, like, diags };
 }
 const jobIds = async (db: Awaited<ReturnType<typeof testDb>>) => (await db.getAll('jobs')).map((j) => j.id).sort();
 
@@ -154,5 +157,47 @@ describe('handlePostsSeen', () => {
   it('does nothing extra when auto-save is off', async () => {
     const { deps } = await setup({ autoSave: false });
     expect(await handlePostsSeen(deps, { tabId: 1, cookieStoreId: null, seen: [seenPost(ID, {}, true)] })).toBe(0);
+  });
+});
+
+describe('missing data diagnostics', () => {
+  const gappy = (favorited: boolean | null = null): SeenPost => ({ ...seenPost(ID, {}, favorited), gaps: ['missing_links', 'missing_author'] });
+  const BOTH = [{ kind: 'missing_links' }, { kind: 'missing_author' }];
+  const show = (deps: IntakeDeps, favorited: boolean) =>
+    handlePostsSeen(deps, { tabId: 1, cookieStoreId: 'firefox-default', seen: [gappy(favorited)] });
+
+  it('reports the gaps of a liked post once, with codes only, and keeps them out of the record', async () => {
+    const { db, cache, like, diags } = await setup();
+    await cache.putMany(1, [gappy()]);
+    await like();
+    expect(diags).toEqual(BOTH);
+    await like();
+    await like(ID, 'firefox-container-1');
+    expect(diags).toEqual(BOTH);
+    expect(JSON.stringify(await db.getAll('posts'))).not.toMatch(/gaps|missing_/);
+  });
+  it('reports them when an unresolved post is resolved by being seen again', async () => {
+    const { deps, like, diags } = await setup();
+    await like();
+    expect(diags).toEqual([]);
+    expect(await show(deps, true)).toBe(1);
+    expect(diags).toEqual(BOTH);
+  });
+  it('reports nothing for posts that are only displayed or skipped', async () => {
+    const { deps, like, diags } = await setup({ saveTextOnly: false });
+    await show(deps, true);
+    await show(deps, false);
+    expect(await like()).toBe('skipped_by_setting');
+    expect(diags).toEqual([]);
+  });
+  it.each([
+    ['throws', () => { throw new Error('boom'); }],
+    ['rejects', () => Promise.reject(new Error('boom'))],
+  ])('captures the post even when the sink %s', async (_n, onDiagnostic) => {
+    const { db, cache, deps, like } = await setup();
+    deps.onDiagnostic = onDiagnostic;
+    await cache.putMany(1, [gappy()]);
+    expect(await like()).toBe('created');
+    expect(await jobIds(db)).toEqual([`post:${ID}`]);
   });
 });
