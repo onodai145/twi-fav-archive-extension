@@ -9,12 +9,14 @@
     "build": "wxt build -b firefox",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "anonymize": "tsx scripts/anonymize-fixture.ts"
   },
   "dependencies": {
     "idb": "^8.0.4"
   },
   "devDependencies": {
+    "@types/node": "^26.6.12",
     "fake-indexeddb": "^6.2.9",
     "tsx": "^4.23.18",
     "typescript": "^7.1.2",
