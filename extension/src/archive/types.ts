@@ -53,6 +53,8 @@ export interface SeenPost {
   post: Post;
   favorited: boolean | null;
   gaps?: PostGap[];
+  /** Set when seen as a repost: `post` is the original, and a like may name the repost's id. */
+  repostId?: string;
 }
 
 export interface ResultSnapshot {

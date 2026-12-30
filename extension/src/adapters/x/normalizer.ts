@@ -71,11 +71,27 @@ function hasUnexplainedLink(text: string | null, urlEntities: unknown, legacy: R
   return (text?.match(/https:\/\/t\.co\/[A-Za-z0-9]+/g) ?? []).some((link) => !known.has(link));
 }
 
+/**
+ * A like on a repost is a like on the original, so a repost maps to the original's content and id.
+ * Without a readable original nothing is returned: the repost's own text is only a truncated "RT @…" copy.
+ */
+function normalizeRepost(node: RawNode, repostId: string, capturedAt: string): SeenPost | null {
+  const result: RawNode | undefined = node.legacy?.retweeted_status_result?.result;
+  const original: RawNode | undefined = result?.tweet ?? result;
+  if (original?.legacy?.full_text === undefined) return null;
+  const seen = normalizeTweet(original, capturedAt);
+  if (!seen) return null;
+  return { ...seen, repostId, favorited: node.legacy?.favorited === true ? true : seen.favorited };
+}
+
 /** Maps one raw tweet node to the shared Post model. Unknown values stay null; nothing is invented. */
 export function normalizeTweet(node: RawNode, capturedAt: string): SeenPost | null {
   const id = node.rest_id;
   if (typeof id !== 'string' || !/^\d{5,25}$/.test(id)) return null;
   const l: RawNode = node.legacy ?? {};
+  if (l.retweeted_status_result !== undefined || nonEmpty(l.retweeted_status_id_str)) {
+    return normalizeRepost(node, id, capturedAt);
+  }
 
   const user: RawNode | undefined = node.core?.user_results?.result;
   const username = nonEmpty(user?.legacy?.screen_name) ?? nonEmpty(user?.core?.screen_name);

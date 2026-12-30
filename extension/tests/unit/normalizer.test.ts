@@ -151,3 +151,62 @@ describe('normalizeTweet', () => {
     expect(media.map((m) => m.media_id)).toEqual(['60']);
   });
 });
+
+const ORIGINAL = '1999999999999999999';
+const REPOST = '2000000000000000001';
+
+const original = (over: Record<string, any> = {}) =>
+  rawTweet({
+    rest_id: ORIGINAL,
+    core: { user_results: { result: { rest_id: '900000000000000002', legacy: { screen_name: 'original_user', name: 'Original User' } } } },
+    legacy: { full_text: 'full original text', favorited: false, extended_entities: { media: [photoEntity('11', 'A.jpg')] } },
+    ...over,
+  });
+const repost = (result: unknown, legacy: Record<string, unknown> = {}) =>
+  rawTweet({ rest_id: REPOST, legacy: { full_text: 'RT @original_user: full…', favorited: false, retweeted_status_result: { result }, ...legacy } });
+
+describe('normalizeTweet: reposts', () => {
+  it('returns the original post and remembers the repost id', () => {
+    const s = normalizeTweet(repost(original()), AT)!;
+    expect(s.repostId).toBe(REPOST);
+    expect(s.post).toMatchObject({
+      post_id: ORIGINAL,
+      post_url: `https://x.com/original_user/status/${ORIGINAL}`,
+      author: { username: 'original_user' },
+      text: 'full original text',
+    });
+    expect(s.post.media).toHaveLength(1);
+  });
+
+  it('unwraps a visibility wrapper around the original', () => {
+    const s = normalizeTweet(repost({ __typename: 'TweetWithVisibilityResults', tweet: original() }), AT)!;
+    expect(s.post.post_id).toBe(ORIGINAL);
+  });
+
+  it.each([
+    ['on the repost', true, false],
+    ['on the original', false, true],
+  ])('counts as liked when favorited is set %s', (_n, onRepost, onOriginal) => {
+    const node = repost(original({ legacy: { full_text: 'x', favorited: onOriginal } }), { favorited: onRepost });
+    expect(normalizeTweet(node, AT)!.favorited).toBe(true);
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['a tombstone', { __typename: 'TweetTombstone' }],
+    ['without text', { rest_id: ORIGINAL }],
+  ])('never stores the repost itself when the original is %s', (_n, result) => {
+    expect(normalizeTweet(repost(result), AT)).toBeNull();
+  });
+
+  it('treats a repost that only names the original as unreadable', () => {
+    const node = rawTweet({ rest_id: REPOST, legacy: { full_text: 'RT @x: y', retweeted_status_id_str: ORIGINAL } });
+    expect(normalizeTweet(node, AT)).toBeNull();
+  });
+
+  it('keeps a post that merely starts with "RT @"', () => {
+    const s = normalizeTweet(rawTweet({ legacy: { full_text: 'RT @someone: typed by hand' } }), AT)!;
+    expect(s.post.post_id).toBe(REPOST);
+    expect(s.repostId).toBeUndefined();
+  });
+});
