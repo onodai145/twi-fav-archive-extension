@@ -38,9 +38,11 @@ export class LocalSink implements ArchiveSink {
   async status(handle: number): Promise<SaveStatus> {
     const [item] = await this.downloads.search({ id: handle });
     if (!item) return { state: 'missing' };
-    if (item.state === 'complete') return { state: 'complete', filename: item.filename, size: item.fileSize ?? null };
-    if (item.state === 'interrupted') return { state: 'interrupted', error: item.error ?? null };
-    return { state: 'in_progress' };
+    const { filename, fileSize } = item;
+    // fileSize is -1 when unknown.
+    if (item.state === 'complete') return { state: 'complete', filename, size: fileSize >= 0 ? fileSize : null };
+    if (item.state === 'interrupted') return { state: 'interrupted', error: item.error ?? null, filename };
+    return { state: 'in_progress', filename };
   }
 
   release(handle: number): void {

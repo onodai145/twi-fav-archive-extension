@@ -1,9 +1,10 @@
 import type { Post, ResultSnapshot } from './types';
 
+// Handles are not stable across browser restarts: callers should check `filename` to confirm the save is theirs.
 export type SaveStatus =
-  | { state: 'in_progress' }
+  | { state: 'in_progress'; filename?: string }
   | { state: 'complete'; filename: string; size: number | null }
-  | { state: 'interrupted'; error: string | null }
+  | { state: 'interrupted'; error: string | null; filename?: string }
   | { state: 'missing' };
 
 /**

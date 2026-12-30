@@ -78,9 +78,14 @@ describe('LocalSink', () => {
     dl.items.set(2, { id: 2, state: 'complete', filename: '/d/a(1).jpg', fileSize: 123 });
     dl.items.set(3, { id: 3, state: 'interrupted', error: 'NETWORK_FAILED', filename: '/d/a', fileSize: 0 });
     dl.items.set(4, { id: 4, state: 'interrupted', filename: '/d/a', fileSize: 0 });
-    expect(await sink.status(1)).toEqual({ state: 'in_progress' });
+    expect(await sink.status(1)).toEqual({ state: 'in_progress', filename: '/d/a' });
     expect(await sink.status(2)).toEqual({ state: 'complete', filename: '/d/a(1).jpg', size: 123 });
-    expect(await sink.status(3)).toEqual({ state: 'interrupted', error: 'NETWORK_FAILED' });
-    expect(await sink.status(4)).toEqual({ state: 'interrupted', error: null });
+    expect(await sink.status(3)).toEqual({ state: 'interrupted', error: 'NETWORK_FAILED', filename: '/d/a' });
+    expect(await sink.status(4)).toEqual({ state: 'interrupted', error: null, filename: '/d/a' });
+  });
+  it('reports an unknown file size (-1) as null', async () => {
+    const { dl, sink } = make();
+    dl.items.set(1, { id: 1, state: 'complete', filename: '/d/a.jpg', fileSize: -1 });
+    expect(await sink.status(1)).toEqual({ state: 'complete', filename: '/d/a.jpg', size: null });
   });
 });
