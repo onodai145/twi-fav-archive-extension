@@ -21,6 +21,11 @@ export function parseXDate(s: unknown): string | null {
 
 const nonEmpty = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
 
+const ESCAPES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>' };
+
+/** X escapes these three in post text. One pass only, so an escape typed by the author survives as typed. */
+const unescapeText = (s: string): string => s.replace(/&(?:amp|lt|gt);/g, (e) => ESCAPES[e]!);
+
 function origImageUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   let u: URL;
@@ -98,7 +103,8 @@ export function normalizeTweet(node: RawNode, capturedAt: string): SeenPost | nu
   const display = nonEmpty(user?.legacy?.name) ?? nonEmpty(user?.core?.name);
 
   const note = node.note_tweet?.note_tweet_results?.result;
-  const text = typeof note?.text === 'string' ? note.text : typeof l.full_text === 'string' ? l.full_text : null;
+  const rawText = typeof note?.text === 'string' ? note.text : typeof l.full_text === 'string' ? l.full_text : null;
+  const text = rawText === null ? null : unescapeText(rawText);
 
   const q: RawNode | undefined = node.quoted_status_result?.result;
   const qNode: RawNode | undefined = q?.tweet ?? q;

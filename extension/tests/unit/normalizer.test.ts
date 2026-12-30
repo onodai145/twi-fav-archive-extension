@@ -210,3 +210,24 @@ describe('normalizeTweet: reposts', () => {
     expect(s.repostId).toBeUndefined();
   });
 });
+
+describe('normalizeTweet: HTML escapes in the text', () => {
+  const textOf = (node: Record<string, any>) => normalizeTweet(node, AT)!.post.text;
+
+  it('turns the escapes X sends back into the characters shown on screen', () => {
+    expect(textOf(rawTweet({ legacy: { full_text: 'a &lt;b&gt; &amp; c' } }))).toBe('a <b> & c');
+  });
+
+  it('does the same for long posts', () => {
+    const note_tweet = { note_tweet_results: { result: { text: 'long &lt;b&gt; &amp; c' } } };
+    expect(textOf(rawTweet({ note_tweet }))).toBe('long <b> & c');
+  });
+
+  it('decodes only once, so an escape typed by the author stays as typed', () => {
+    expect(textOf(rawTweet({ legacy: { full_text: '&amp;lt; &amp;amp;' } }))).toBe('&lt; &amp;');
+  });
+
+  it('leaves everything else alone', () => {
+    expect(textOf(rawTweet({ legacy: { full_text: '&quot; &#39; &nbsp; & <' } }))).toBe('&quot; &#39; &nbsp; & <');
+  });
+});
