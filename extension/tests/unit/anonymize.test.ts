@@ -12,6 +12,7 @@ const REAL = {
   text: 'a very private sentence',
   url: 'https://private.example.org/secret/path',
   mediaFile: 'RealMediaFileAbC123.jpg',
+  createdAt: 'Tue Dec 29 09:41:37 +0000 2026',
 };
 
 const realTweet = () =>
@@ -20,7 +21,7 @@ const realTweet = () =>
     core: { user_results: { result: { rest_id: REAL.user, legacy: { screen_name: REAL.screen, name: REAL.name, location: 'Tokyo' } } } },
     legacy: {
       full_text: REAL.text,
-      created_at: 'Tue Dec 29 09:00:00 +0000 2026',
+      created_at: REAL.createdAt,
       favorited: true,
       user_id_str: REAL.user,
       entities: { hashtags: [{ text: 'tag1' }], urls: [{ expanded_url: REAL.url }] },
@@ -43,7 +44,7 @@ describe('anonymizeResponse', () => {
   it('removes every identifying value and every non-allowlisted field', () => {
     const { output, originals, syntheticIds } = anonymizeResponse(wrap());
     const text = JSON.stringify(output);
-    for (const v of [REAL.id, REAL.user, REAL.screen, REAL.name, REAL.text, 'private.example.org', REAL.mediaFile, 'realvideo', 'Tokyo', 'SECRET_TOKEN_VALUE', 'Twitter Web App', 'user_id_str']) {
+    for (const v of [REAL.id, REAL.user, REAL.screen, REAL.name, REAL.text, 'private.example.org', REAL.mediaFile, 'realvideo', 'Tokyo', 'SECRET_TOKEN_VALUE', 'Twitter Web App', 'user_id_str', REAL.createdAt, '09:41:37', '2026']) {
       expect(text).not.toContain(v);
     }
     expect(findLeaks(text, originals, syntheticIds)).toEqual([]);
@@ -65,6 +66,44 @@ describe('anonymizeResponse', () => {
     const a = anonymizeResponse(wrap());
     const b = anonymizeResponse(wrap());
     expect(JSON.stringify(a.output)).toBe(JSON.stringify(b.output));
+  });
+  it('replaces every post date with a synthetic one that the normalizer still parses', () => {
+    const shared = 'Mon Dec 28 11:22:33 +0000 2026';
+    const quoted = 'Sun Dec 27 04:05:06 +0000 2026';
+    const account = 'Wed Mar 11 07:08:09 +0000 2015';
+    const tweet = (rest_id: string, created_at: string, over: Record<string, unknown> = {}) =>
+      rawTweet({
+        rest_id,
+        core: { user_results: { result: { rest_id: REAL.user, legacy: { screen_name: REAL.screen, created_at: account } } } },
+        // Not the builder defaults: "sample text" would match the synthetic text in the leak check.
+        legacy: { created_at, full_text: 'private words', entities: {} },
+        ...over,
+      });
+    const input = {
+      data: [
+        tweet('1876543210000000001', shared, {
+          quoted_status_result: { result: tweet('1876543210000000002', quoted) },
+          retweeted_status_result: { result: tweet('1876543210000000003', REAL.createdAt) },
+        }),
+        tweet('1876543210000000004', shared),
+      ],
+    };
+    const { output, originals, syntheticIds } = anonymizeResponse(input);
+    const text = JSON.stringify(output);
+    for (const v of [shared, quoted, account, REAL.createdAt, '11:22:33', '04:05:06', '07:08:09', '09:41:37', '2026', '2015']) {
+      expect(text).not.toContain(v);
+    }
+    expect(originals).toEqual(expect.arrayContaining([shared, quoted, REAL.createdAt]));
+    expect(findLeaks(text, originals, syntheticIds)).toEqual([]);
+
+    const dates = new Map(
+      extractTweetNodes(output).map((n) => [n.rest_id, normalizeTweet(n, '2026-12-29T09:01:00Z')!.post.created_at]),
+    );
+    expect(dates.size).toBe(4);
+    for (const d of dates.values()) expect(d).toMatch(/^2000-01-01T00:00:\d{2}Z$/);
+    // Same real date -> same synthetic date; different real dates stay different.
+    expect(new Set(dates.values()).size).toBe(3);
+    expect(output.data.fixture_nodes[0]!.legacy.created_at).toBe('Sat Jan 01 00:00:01 +0000 2000');
   });
   it('does not pass free-form strings through type, content_type or created_at', () => {
     const node = rawTweet({

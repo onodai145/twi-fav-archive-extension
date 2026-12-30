@@ -10,6 +10,7 @@ export interface AnonymizeResult {
 const POST_BASE = 2000000000000000000n;
 const USER_BASE = 900000000000000000n;
 const MEDIA_BASE = 3000000000000000000n;
+const DATE_BASE = Date.UTC(2000, 0, 1); // predates X, so it cannot equal a real post date
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
 
@@ -18,6 +19,17 @@ const MEDIA_TYPES = ['photo', 'video', 'animated_gif'];
 const CONTENT_TYPES = ['video/mp4', 'application/x-mpegURL'];
 const oneOf = (v: unknown, allowed: string[], fallback: string): string =>
   typeof v === 'string' && allowed.includes(v) ? v : fallback;
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** Synthetic date n in X's format. Real dates are never offset, so their intervals do not survive. */
+function syntheticDate(n: number): string {
+  const d = new Date(DATE_BASE + n * 1000);
+  const two = (v: number): string => String(v).padStart(2, '0');
+  const time = `${two(d.getUTCHours())}:${two(d.getUTCMinutes())}:${two(d.getUTCSeconds())}`;
+  return `${WEEKDAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${two(d.getUTCDate())} ${time} +0000 ${d.getUTCFullYear()}`;
+}
 
 /** Hands out stable synthetic values: the same real value always maps to the same synthetic one. */
 class Alias {
@@ -41,6 +53,7 @@ export function anonymizeResponse(json: unknown): AnonymizeResult {
   const links = new Alias(originals);
   const files = new Alias(originals);
   const tags = new Alias(originals);
+  const dates = new Alias(originals);
 
   const postId = (r: string): string => {
     const v = String(POST_BASE + BigInt(posts.n(r)));
@@ -84,7 +97,8 @@ export function anonymizeResponse(json: unknown): AnonymizeResult {
     const legacy: RawNode = {};
     const ft = str(l.full_text);
     if (ft) legacy.full_text = `sample text ${texts.n(ft)}`;
-    if (parseXDate(l.created_at)) legacy.created_at = l.created_at;
+    // A real timestamp would give away most of the replaced snowflake id. Unparseable values are dropped.
+    if (parseXDate(l.created_at)) legacy.created_at = syntheticDate(dates.n(l.created_at));
     if (typeof l.favorited === 'boolean') legacy.favorited = l.favorited;
     const qid = str(l.quoted_status_id_str);
     if (qid) legacy.quoted_status_id_str = postId(qid);
