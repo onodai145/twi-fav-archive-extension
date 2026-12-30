@@ -1,10 +1,10 @@
-// Based on the downloads.DownloadError values listed in MDN. VERIFY against MDN
+// Based on the downloads.InterruptReason values listed in MDN. VERIFY against MDN
 // (https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/downloads/InterruptReason)
 // when implementing Task 12; adjust the sets if the official list differs.
 const PERMANENT = new Set([
   'SERVER_FORBIDDEN', 'SERVER_UNAUTHORIZED', 'SERVER_BAD_CONTENT', 'SERVER_CERT_PROBLEM',
   'NETWORK_INVALID_REQUEST',
-  'FILE_ACCESS_DENIED', 'FILE_BLOCKED', 'FILE_NAME_TOO_LONG', 'FILE_NO_SPACE', 'FILE_SECURITY_CHECK_FAILED',
+  'FILE_FAILED', 'FILE_ACCESS_DENIED', 'FILE_BLOCKED', 'FILE_NAME_TOO_LONG', 'FILE_NO_SPACE', 'FILE_SECURITY_CHECK_FAILED',
   'FILE_TOO_LARGE', 'FILE_VIRUS_INFECTED',
   'USER_CANCELED',
   'start_not_allowed',
