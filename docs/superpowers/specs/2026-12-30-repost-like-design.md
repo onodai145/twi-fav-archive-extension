@@ -24,7 +24,7 @@
 
 ## 3. 未確認事項
 
-- 元の投稿は `legacy.retweeted_status_result.result`（`TweetWithVisibilityResults` の場合はその下の `tweet`）にあるとする。X の内部APIに公式ドキュメントはない。参照したのは公開実装の gallery-dl だが、該当箇所は要約での確認にとどまる。**実機で確認する。** 外れていた場合、挙動は修正前と変わらない。
+- 元の投稿は `legacy.retweeted_status_result.result`（`TweetWithVisibilityResults` の場合はその下の `tweet`）にあるとする。X の内部APIに公式ドキュメントはない。参照したのは公開実装の gallery-dl だが、該当箇所は要約での確認にとどまる。**実機で確認する。** 外れていた場合は、殻が `RT @…` のまま保存される（`retweeted_status_result` が無い）か、保留になる（元の投稿が別の場所にある）。
 - `favorited` が殻と元の投稿のどちらに付くかは不明。どちらかが真なら「いいね済み」とする。
 
 ## 4. 対象外
