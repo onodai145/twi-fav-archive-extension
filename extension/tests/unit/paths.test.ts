@@ -8,7 +8,7 @@ describe('validateBaseFolder', () => {
   it.each(['XArchive', 'Archive/x', 'アーカイブ', 'a.b_c-d'])('accepts %s', (v) => {
     expect(validateBaseFolder(v)).toEqual({ ok: true, value: v });
   });
-  it.each(['', '  ', '/abs', '\\win', 'C:\\x', '..', '.', 'a/../b', 'a//b', 'a/b/c/d', 'bad name', 'x'.repeat(65)])(
+  it.each(['', '  ', '/abs', '\\win', 'C:\\x', '..', '.', 'a/../b', 'a//b', 'a/b/c/d', 'bad name', '...', 'a/...', 'a.', 'a./b', 'x'.repeat(65)])(
     'rejects %j', (v) => {
       expect(validateBaseFolder(v).ok).toBe(false);
     });
@@ -30,6 +30,10 @@ describe('validateMediaUrl', () => {
     ['https://pbs.twimg.com@evil.example/media/A.jpg', 'host_not_allowed'],
     ['https://pbs.twimg.com/media/A.gif', 'unsupported_extension'],
     ['https://video.twimg.com/a/pl.m3u8', 'unsupported_extension'],
+    ['https://pbs.twimg.com:8443/media/A.jpg', 'port_not_allowed'],
+    ['https://user@pbs.twimg.com/media/A.jpg', 'userinfo_not_allowed'],
+    ['https://user:pw@video.twimg.com/a.mp4', 'userinfo_not_allowed'],
+    ['https://:pw@pbs.twimg.com/media/A.jpg', 'userinfo_not_allowed'],
     ['not a url', 'invalid_url'],
     [null, 'invalid_url'],
   ])('rejects %s as %s', (url, reason) => {

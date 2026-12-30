@@ -21,7 +21,8 @@ export function validateBaseFolder(input: string): Validation<{ value: string }>
   const segs = v.split('/');
   if (segs.length > 3) return fail('too_deep');
   for (const s of segs) {
-    if (s === '' || s === '.' || s === '..') return fail('bad_segment');
+    // A trailing dot covers '.', '..' and '...'; Windows also drops trailing dots from names.
+    if (s === '' || s.endsWith('.')) return fail('bad_segment');
     if (!/^[\p{L}\p{N}._-]+$/u.test(s)) return fail('bad_chars');
   }
   return { ok: true, value: segs.join('/') };
@@ -39,6 +40,8 @@ export function validateMediaUrl(
   }
   if (u.protocol !== 'https:') return fail('not_https');
   if (!(ALLOWED_MEDIA_HOSTS as readonly string[]).includes(u.hostname)) return fail('host_not_allowed');
+  if (u.port) return fail('port_not_allowed'); // the default port is normalized to ''
+  if (u.username || u.password) return fail('userinfo_not_allowed');
   const fmt = u.searchParams.get('format');
   const pathExt = /\.([A-Za-z0-9]{2,5})$/.exec(u.pathname)?.[1];
   const ext = (fmt ?? pathExt ?? '').toLowerCase();
