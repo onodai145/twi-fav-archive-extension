@@ -6,6 +6,10 @@ export interface SummaryRow {
   tone: 'normal' | 'warn';
 }
 
+export function statusRow(autoSave: boolean): SummaryRow {
+  return { label: '状態', value: autoSave ? '稼働中' : '停止', tone: 'normal' };
+}
+
 export function summaryRows(s: Summary): SummaryRow[] {
   const row = (label: string, n: number, warnIfPositive = false): SummaryRow => ({
     label, value: String(n), tone: warnIfPositive && n > 0 ? 'warn' : 'normal',
@@ -18,7 +22,7 @@ export function summaryRows(s: Summary): SummaryRow[] {
     row('待機', s.jobs.queued + s.jobs.retry_wait),
     row('処理中', s.jobs.downloading),
     row('失敗したジョブ', s.jobs.failed, true),
-    row('未対応（HLSのみ・設定で除外など）', s.jobs.unsupported),
+    row('未対応（HLSのみ・設定で除外など）', s.unsupportedMedia),
   ];
 }
 

@@ -9,6 +9,7 @@ export interface Summary {
   unresolvedIds: string[]; // up to 50, for the settings page's list of pending-resolution posts
   failedJobs: number;
   pendingJobs: number;
+  unsupportedMedia: number; // counted on media: unsupported or excluded media never get a job
   recent: { post_id: string; status: PostStatus; updated_at: string }[];
   counters: Record<string, number>;
 }
@@ -33,6 +34,7 @@ export async function buildSummary(db: ArchiveDb, diagnostics: Diagnostics): Pro
     unresolvedIds: allPosts.filter((p) => p.status === 'unresolved').map((p) => p.post_id).slice(0, 50),
     failedJobs: jobs.failed,
     pendingJobs: jobs.queued + jobs.downloading + jobs.retry_wait,
+    unsupportedMedia: (await db.getAll('media')).filter((m) => m.status === 'unsupported').length,
     recent,
     counters: await diagnostics.counters(),
   };

@@ -14,6 +14,7 @@ function fill(s: Settings): void {
   for (const k of BOOLS) $<HTMLInputElement>(k).checked = s[k];
   $<HTMLInputElement>('baseFolder').value = s.baseFolder;
   $<HTMLInputElement>('concurrency').value = String(s.concurrency);
+  $<HTMLButtonElement>('save').disabled = false; // saving before this would overwrite the stored settings
 }
 
 async function loadUnresolved(): Promise<void> {
@@ -49,6 +50,8 @@ $('retry').addEventListener('click', () => {
     .catch((e: unknown) => msg(e instanceof Error ? e.message : 'error'));
 });
 
-request<Settings>({ type: 'getSettings' }).then(fill).catch((e: unknown) => msg(e instanceof Error ? e.message : 'error'));
+request<Settings>({ type: 'getSettings' })
+  .then(fill)
+  .catch(() => msg('設定を読み込めませんでした。ページを再読み込みしてください。'));
 loadEvents().catch(() => undefined);
 loadUnresolved().catch(() => undefined);

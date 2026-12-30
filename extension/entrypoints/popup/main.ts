@@ -1,6 +1,6 @@
 import { request } from '../../src/app/client';
 import type { Summary } from '../../src/app/summary';
-import { summaryRows } from '../../src/app/ui-model';
+import { statusRow, summaryRows } from '../../src/app/ui-model';
 import type { Settings } from '../../src/storage/settings';
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
@@ -16,7 +16,7 @@ async function refresh(): Promise<void> {
   $<HTMLInputElement>('autoSave').checked = settings.autoSave;
   const dl = $('summary');
   dl.replaceChildren();
-  for (const r of summaryRows(summary)) {
+  for (const r of [statusRow(settings.autoSave), ...summaryRows(summary)]) {
     const dt = document.createElement('dt');
     dt.textContent = r.label;
     const dd = document.createElement('dd');
@@ -33,6 +33,7 @@ const guard = (fn: () => Promise<void>) => () => {
 $('autoSave').addEventListener('change', guard(async () => {
   await request({ type: 'saveSettings', patch: { autoSave: $<HTMLInputElement>('autoSave').checked } });
   msg('設定を保存しました');
+  await refresh();
 }));
 $('retry').addEventListener('click', guard(async () => {
   const r = await request<{ requeued: number }>({ type: 'retryFailed' });

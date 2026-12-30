@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { buildSummary } from '../../src/app/summary';
 import { Diagnostics } from '../../src/diagnostics/diagnostics';
-import { newJob, postKey } from '../../src/storage/db';
+import { mediaKey, newJob, postKey } from '../../src/storage/db';
 import { testDb } from '../helpers/test-db';
 
 describe('buildSummary', () => {
@@ -28,6 +28,20 @@ describe('buildSummary', () => {
     expect(s.pendingJobs).toBe(2);
     expect(s.recent.map((r) => r.post_id)).toEqual(['3', '2', '1']);
     expect(s.counters).toEqual({ 'diag:sw_retry': 1 });
+  });
+  it('counts unsupported media even though they never get a job', async () => {
+    const db = await testDb();
+    const media = {
+      post_id: '1', position: 0, type: 'video' as const, source_url: null, ext: null, attempts: 0,
+      download_id: null, local_name: null, updated_at: 'a',
+    };
+    await db.put('media', { ...media, key: mediaKey('1', 'a'), media_id: 'a', status: 'unsupported', error_code: 'excluded_by_setting' });
+    await db.put('media', { ...media, key: mediaKey('1', 'b'), media_id: 'b', status: 'completed', error_code: null });
+
+    const s = await buildSummary(db, new Diagnostics(db, () => new Date()));
+
+    expect(s.unsupportedMedia).toBe(1);
+    expect(s.jobs.unsupported).toBe(0);
   });
   it('is all zeros for an empty database', async () => {
     const db = await testDb();
