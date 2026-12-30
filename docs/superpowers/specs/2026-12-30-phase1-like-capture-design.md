@@ -3,7 +3,7 @@
 | 項目 | 内容 |
 |---|---|
 | 作成日 | 2026-12-30 |
-| 状態 | レビュー待ち（承認後に実装計画を作成する） |
+| 状態 | 承認済み（2026-12-30）。実装計画：`docs/superpowers/plans/2026-12-30-phase1-like-capture.md` |
 | 対象 | Firefox拡張機能（デスクトップ版Firefox 現行安定版、1人利用） |
 | 基にした資料 | `docs/basic-design.md`（基本設計書 v0.1）、`docs/poc-findings.md`（PoC結果、2026-12-30） |
 
@@ -155,7 +155,9 @@ extension/
 | `posts` | `platform + post_id` | 正規化した投稿、`post_status`、結果スナップショットの連番 |
 | `media` | `platform + post_id + media_id` | メディアの状態、ダウンロードID、試行回数、エラーコード、実ファイル名 |
 | `captures` | `cookieStoreId + platform + post_id` | 収集経路、初回検出時刻、`unresolved` か否か |
-| `jobs` | `job_id` | ジョブ種別（`post`、`media`、`result`）、状態、試行回数、次回実行時刻、リース |
+| `jobs` | `job_id`（決定的：`post:<投稿ID>`、`media:<投稿ID>:<メディアID>`、`result:<投稿ID>`） | ジョブ種別（`post`、`media`、`result`）、状態、試行回数、次回実行時刻、リース |
+| `counters` | カウンター名 | 診断カウンター（Service Workerの再送、解析失敗、不明ないいね系操作など） |
+| `events` | 自動採番 | 診断のリングバッファ（最大500件。操作名、投稿ID、状態のみ） |
 
 - `account_id` を安全に特定できないため、重複排除のスコープは `cookieStoreId`（Firefoxプロファイル内のコンテナー）とする。
 - 認証ヘッダー、Cookie、CSRFトークン、内部APIの生データは保存しない。
