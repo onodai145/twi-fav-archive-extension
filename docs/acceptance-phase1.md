@@ -82,7 +82,7 @@ OSのネットワークを切ると、Firefoxがダウンロードを取り消�
 | # | 確認 | 期待結果 | 結果 |
 |---|------|----------|------|
 | F1 | `npm run verify:manifest` | `manifest OK` | 合格（2026-12-31、`manifest OK`） |
-| F2 | `about:addons` の権限表示 | `x.com`、`twitter.com`、`pbs.twimg.com`、`video.twimg.com` と、ダウンロード・ストレージなどだけ | |
+| F2 | `about:addons` の権限表示 | `x.com`、`twitter.com`、`pbs.twimg.com`、`video.twimg.com` と、ダウンロード・ストレージなどだけ | 合格（2026-12-31、必須はダウンロード、任意は4つのホストのみ） |
 | F3 | `post.json`、ログ、診断に認証情報・Cookie・CSRFトークンが含まれない | 含まれない | |
 | F4 | ここまでの項目の後で、IndexedDBの `posts`・`media`・`captures`・`jobs`、ダウンロードフォルダーの `XArchive/posts/`、`storage.local` を確認する | 投稿IDがあるのは、いいねした投稿だけ（表示しただけの投稿はない。`post.json` と `posts` の `quoted_post_id`・`quoted_post_url` は除く）。どこにもCookie・トークンが含まれない。`storage.local` は設定だけ。表示した投稿のキャッシュは `storage.session`（メモリー上）にだけある | |
 
