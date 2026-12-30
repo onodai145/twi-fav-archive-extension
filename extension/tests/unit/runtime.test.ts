@@ -64,11 +64,11 @@ describe('createApp: end to end through the detector callbacks', () => {
 
   it('records diagnostics sent by the detector', async () => {
     const { app, deps } = await setup();
-    deps.onDiagnostic({ kind: 'sw_retry', op: 'FavoriteTweet' });
+    deps.onDiagnostic({ kind: 'parse_fail', op: 'FavoriteTweet' });
     await new Promise((r) => setTimeout(r, 20));
     const res = await app.handleUiRequest({ type: 'getEvents' });
     expect(res).toMatchObject({ ok: true });
-    expect((res as { ok: true; data: { kind: string }[] }).data[0]!.kind).toBe('sw_retry');
+    expect((res as { ok: true; data: { kind: string }[] }).data[0]!.kind).toBe('parse_fail');
   });
 });
 

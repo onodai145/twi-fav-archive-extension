@@ -18,6 +18,13 @@ describe('Diagnostics', () => {
     expect((await d.recent()).map((e) => e.op)).toEqual(['e', 'd', 'c']);
     expect((await d.recent(2)).map((e) => e.op)).toEqual(['e', 'd']);
   });
+  it('counts sw_retry without letting it push other events out of the buffer', async () => {
+    const d = new Diagnostics(await testDb(), clock);
+    await d.record({ kind: 'unknown_like_op', op: 'CreateLikeV2' });
+    for (let i = 0; i < 600; i++) await d.record({ kind: 'sw_retry', op: 'HomeTimeline' });
+    expect((await d.recent()).map((e) => e.kind)).toEqual(['unknown_like_op']);
+    expect(await d.counters()).toEqual({ 'diag:unknown_like_op': 1, 'diag:sw_retry': 600 });
+  });
   it('truncates detail to 120 characters and stores a timestamp', async () => {
     const d = new Diagnostics(await testDb(), clock);
     await d.record({ kind: 'filter_error', detail: 'x'.repeat(500) });

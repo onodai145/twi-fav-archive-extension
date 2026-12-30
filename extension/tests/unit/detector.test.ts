@@ -49,6 +49,18 @@ describe('handleBeforeRequest: likes', () => {
     expect(out.likes).toHaveLength(1);
     expect(out.diags).toEqual([{ kind: 'sw_retry', op: 'FavoriteTweet', detail: 'ServiceWorker fallback redirection' }]);
   });
+  it('matches the Service Worker fallback message case-insensitively', () => {
+    const { deps, filters, out, registry } = setup();
+    handleBeforeRequest(req(), deps, registry);
+    filters[0]!.fail('serviceworker FALLBACK redirection');
+    expect(out.diags.map((d) => d.kind)).toEqual(['sw_retry']);
+  });
+  it.each(['Invalid request ID', ''])('reports any other filter failure (%j) as filter_error', (message) => {
+    const { deps, filters, out, registry } = setup();
+    handleBeforeRequest(req(), deps, registry);
+    filters[0]!.fail(message);
+    expect(out.diags).toEqual([{ kind: 'filter_error', op: 'FavoriteTweet', detail: message }]);
+  });
   it('emits only once even if both attempts complete', () => {
     const { deps, filters, out, registry } = setup();
     handleBeforeRequest(req(), deps, registry);
@@ -64,15 +76,16 @@ describe('handleBeforeRequest: likes', () => {
     expect(out.likes).toHaveLength(1);
   });
   it.each([
-    ['graphql errors', '{"errors":[{"message":"x"}],"data":{}}', 200],
-    ['missing marker', '{"data":{}}', 200],
-    ['non-2xx', DONE, 500],
-  ])('does not emit for %s', (_n, text, status) => {
+    ['graphql errors', '{"errors":[{"message":"private words"}],"data":{}}', 200, 'graphql_errors,no_done_marker'],
+    ['missing marker', '{"data":{}}', 200, 'no_done_marker'],
+    ['non-2xx', DONE, 500, 'http_not_2xx'],
+  ])('does not emit for %s, and reports the like as unconfirmed', (_n, text, status, detail) => {
     const { deps, filters, out, registry } = setup();
     handleBeforeRequest(req(), deps, registry);
     registry.setStatus('r1', status as number);
     respond(filters[0]!, text as string);
     expect(out.likes).toEqual([]);
+    expect(out.diags).toEqual([{ kind: 'like_unconfirmed', op: 'FavoriteTweet', detail }]);
   });
   it('ignores unlike (never deletes, never saves)', () => {
     const { deps, filters, out, registry } = setup();

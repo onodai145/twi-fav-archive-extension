@@ -6,6 +6,9 @@ import { parseTweetId, type RequestBodyLike } from './request-body';
 import { RequestRegistry } from './request-registry';
 import { attachResponseTap, type StreamFilter } from './response-tap';
 
+// Filter error of the first attempt when X's Service Worker takes over a request (docs/poc-findings.md 4.1).
+const SW_FALLBACK = /ServiceWorker fallback redirection/i;
+
 export const MAX_BODY_BYTES = 8 * 1024 * 1024;
 
 export interface BeforeRequestDetails {
@@ -81,7 +84,9 @@ export function handleBeforeRequest(d: BeforeRequestDetails, deps: DetectorDeps,
     attachResponseTap(filter, {
       maxBytes: MAX_BODY_BYTES,
       onFilterError: (stage, message) =>
-        deps.onDiagnostic({ kind: stage === 'onerror' ? 'sw_retry' : 'filter_error', op: info.op, detail: message }),
+        deps.onDiagnostic({
+          kind: stage === 'onerror' && SW_FALLBACK.test(message) ? 'sw_retry' : 'filter_error', op: info.op, detail: message,
+        }),
       onComplete: (text) => {
         try {
           if (text === null) {
@@ -96,7 +101,11 @@ export function handleBeforeRequest(d: BeforeRequestDetails, deps: DetectorDeps,
               return;
             }
             const ev = evaluateMutationBody('like', parsed.json, registry.status(d.requestId));
-            if (!ev.ok) return;
+            if (!ev.ok) {
+              // Fixed reason codes only, never response text.
+              deps.onDiagnostic({ kind: 'like_unconfirmed', op: info.op, detail: ev.reasons.join(',') });
+              return;
+            }
             if (!tweetId) {
               deps.onDiagnostic({ kind: 'like_without_id', op: info.op });
               return;

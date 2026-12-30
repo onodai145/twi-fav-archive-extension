@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { Summary } from '../../src/app/summary';
-import { eventLine, statusRow, summaryRows } from '../../src/app/ui-model';
+import { counterLines, eventLine, statusRow, summaryRows } from '../../src/app/ui-model';
 
 const base = (): Summary => ({
   posts: { unresolved: 0, in_progress: 0, completed: 0, partial: 0 },
@@ -33,6 +33,13 @@ describe('statusRow', () => {
   it('shows running while auto save is on and stopped while it is off', () => {
     expect(statusRow(true)).toEqual({ label: '状態', value: '稼働中', tone: 'normal' });
     expect(statusRow(false)).toEqual({ label: '状態', value: '停止', tone: 'normal' });
+  });
+});
+
+describe('counterLines', () => {
+  it('lists the diagnostic counters by name', () => {
+    expect(counterLines({ 'diag:sw_retry': 12, 'diag:like_unconfirmed': 1 })).toEqual(['like_unconfirmed: 1', 'sw_retry: 12']);
+    expect(counterLines({})).toEqual([]);
   });
 });
 

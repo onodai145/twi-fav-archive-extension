@@ -1,6 +1,6 @@
 import { request } from '../../src/app/client';
 import type { Summary } from '../../src/app/summary';
-import { eventLine } from '../../src/app/ui-model';
+import { counterLines, eventLine } from '../../src/app/ui-model';
 import type { EventRecord } from '../../src/storage/db';
 import type { Settings } from '../../src/storage/settings';
 
@@ -17,9 +17,10 @@ function fill(s: Settings): void {
   $<HTMLButtonElement>('save').disabled = false; // saving before this would overwrite the stored settings
 }
 
-async function loadUnresolved(): Promise<void> {
+async function loadSummary(): Promise<void> {
   const s = await request<Summary>({ type: 'getSummary' });
   $('unresolved').textContent = s.unresolvedIds.length > 0 ? s.unresolvedIds.join('\n') : '（なし）';
+  $('counters').textContent = counterLines(s.counters).join('\n') || '（なし）';
 }
 
 async function loadEvents(): Promise<void> {
@@ -42,7 +43,7 @@ $('form').addEventListener('submit', (ev) => {
     .catch((e: unknown) => msg(e instanceof Error ? e.message : 'error'));
 });
 $('reload').addEventListener('click', () => {
-  Promise.all([loadEvents(), loadUnresolved()]).catch((e: unknown) => msg(e instanceof Error ? e.message : 'error'));
+  Promise.all([loadEvents(), loadSummary()]).catch((e: unknown) => msg(e instanceof Error ? e.message : 'error'));
 });
 $('retry').addEventListener('click', () => {
   request<{ requeued: number }>({ type: 'retryFailed' })
@@ -54,4 +55,4 @@ request<Settings>({ type: 'getSettings' })
   .then(fill)
   .catch(() => msg('設定を読み込めませんでした。ページを再読み込みしてください。'));
 loadEvents().catch(() => undefined);
-loadUnresolved().catch(() => undefined);
+loadSummary().catch(() => undefined);

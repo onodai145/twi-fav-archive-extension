@@ -3,7 +3,7 @@ import html from '../../entrypoints/options/index.html?raw';
 import { DEFAULT_SETTINGS } from '../../src/storage/settings';
 
 /** Loads the options page script against stub elements that start in the state index.html declares. */
-async function loadPage(getSettings: () => Promise<unknown>) {
+async function loadPage(getSettings: () => Promise<unknown>, summary?: unknown) {
   const elements = new Map<string, Record<string, unknown>>();
   const element = (id: string) => {
     let el = elements.get(id);
@@ -19,6 +19,7 @@ async function loadPage(getSettings: () => Promise<unknown>) {
     runtime: {
       sendMessage: async (req: { type: string }) => {
         if (req.type === 'getSettings') return getSettings();
+        if (req.type === 'getSummary' && summary) return { ok: true, data: summary };
         return { ok: false, error: 'not stubbed' };
       },
     },
@@ -27,6 +28,7 @@ async function loadPage(getSettings: () => Promise<unknown>) {
   return element;
 }
 
+const settingsOk = async () => ({ ok: true, data: DEFAULT_SETTINGS });
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('options page save button', () => {
@@ -53,5 +55,19 @@ describe('options page save button', () => {
     await flush();
     expect(element('save').disabled).toBe(true);
     expect(element('msg').textContent).toBe('設定を読み込めませんでした。ページを再読み込みしてください。');
+  });
+});
+
+describe('options page diagnostics', () => {
+  beforeEach(() => vi.resetModules());
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('has an element for the counters in the markup', () => {
+    expect(html).toMatch(/<pre id="counters"><\/pre>/);
+  });
+  it('shows the diagnostic counters as text', async () => {
+    const element = await loadPage(settingsOk, { unresolvedIds: [], counters: { 'diag:sw_retry': 3, 'diag:parse_fail': 1 } });
+    await flush();
+    expect(element('counters').textContent).toBe('parse_fail: 1\nsw_retry: 3');
   });
 });

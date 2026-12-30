@@ -26,6 +26,13 @@ export function summaryRows(s: Summary): SummaryRow[] {
   ];
 }
 
+/** Diagnostic counters as "kind: count", sorted by name. */
+export function counterLines(counters: Record<string, number>): string[] {
+  return Object.entries(counters)
+    .map(([key, value]) => `${key.replace(/^diag:/, '')}: ${value}`)
+    .sort();
+}
+
 export function eventLine(e: { at: string; kind: string; op: string | null; detail: string | null }): string {
   return [e.at, e.kind, e.op, e.detail].filter((x): x is string => !!x).join(' ');
 }

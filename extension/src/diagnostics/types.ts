@@ -6,6 +6,7 @@ export type DiagnosticKind =
   | 'filter_error'
   | 'filter_create_failed'
   | 'like_without_id'
+  | 'like_unconfirmed'
   | 'listener_error';
 
 export interface DiagnosticEvent {

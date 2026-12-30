@@ -1,7 +1,9 @@
 import type { ArchiveDb, EventRecord } from '../storage/db';
-import type { DiagnosticEvent } from './types';
+import type { DiagnosticEvent, DiagnosticKind } from './types';
 
 const DETAIL_MAX = 120;
+// Expected on nearly every request: as events they would push everything else out of the ring buffer.
+const COUNTER_ONLY: ReadonlySet<DiagnosticKind> = new Set(['sw_retry']);
 
 /** Counters plus a bounded ring buffer of events. Holds no post text, URLs or tokens. */
 export class Diagnostics {
@@ -13,6 +15,11 @@ export class Diagnostics {
     const counters = tx.objectStore('counters');
     const cur = await counters.get(key);
     await counters.put({ key, value: (cur?.value ?? 0) + 1 });
+
+    if (COUNTER_ONLY.has(d.kind)) {
+      await tx.done;
+      return;
+    }
 
     const events = tx.objectStore('events');
     await events.add({

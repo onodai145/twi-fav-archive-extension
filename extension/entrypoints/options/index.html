@@ -41,6 +41,10 @@
     <h2>診断</h2>
     <p>通信の観測で起きたイベント（本文は含まない）。</p>
     <button id="reload" type="button">更新</button>
+    <h3>種類ごとの累計</h3>
+    <pre id="counters"></pre>
+    <h3>最近のイベント</h3>
+    <p>Service Workerによる再送（sw_retry）は件数が多いため、累計だけに出ます。</p>
     <pre id="events"></pre>
     <script type="module" src="./main.ts"></script>
   </body>
