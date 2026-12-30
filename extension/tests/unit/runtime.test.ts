@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { ALARM_NAME, createApp, lazy, type AlarmsLike, type AppDeps } from '../../src/app/runtime';
 import { isUiRequest } from '../../src/app/messages';
+import { newJob } from '../../src/storage/db';
 import { DEFAULT_SETTINGS } from '../../src/storage/settings';
 import { photoEntity, rawTweet } from '../helpers/builders';
 import { FakeFilter } from '../helpers/fake-filter';
@@ -135,6 +136,48 @@ describe('createApp: alarm', () => {
     await deps.onPostsSeen({ tabId: 3, cookieStoreId: 'c1', nodes: [rawTweet({ legacy: { favorited: true } })], seenAt: new Date(clock.t).toISOString() });
     await app.syncAlarm(alarms);
     expect(calls.at(-1)).toBe(`create:${ALARM_NAME}:1`);
+  });
+});
+
+describe('createApp: alarm ordering', () => {
+  const queueWork = (db: Awaited<ReturnType<typeof testDb>>) => db.put('jobs', newJob(`post:${ID}`, 'post', ID, null, 0));
+
+  it('does not let a stale sync clear the alarm that newer work needs', async () => {
+    const { app, db } = await setup();
+    const { alarms, existing } = fakeAlarms();
+    existing.add(ALARM_NAME);
+    let releaseClear!: () => void;
+    const clearing = new Promise<void>((r) => { releaseClear = r; });
+    let clearStarted!: () => void;
+    const started = new Promise<void>((r) => { clearStarted = r; });
+    alarms.clear = async (name) => { clearStarted(); await clearing; return existing.delete(name); };
+
+    const stale = app.syncAlarm(alarms); // sees no work, starts clearing
+    await started;
+    await queueWork(db);
+    const fresh = app.syncAlarm(alarms);
+    await new Promise((r) => setTimeout(r, 20));
+    releaseClear();
+    await Promise.all([stale, fresh]);
+    expect(existing.has(ALARM_NAME)).toBe(true);
+  });
+
+  it('keeps working after one sync failed', async () => {
+    const { app, db } = await setup();
+    const { alarms, existing } = fakeAlarms();
+    await expect(app.syncAlarm({ ...alarms, clear: () => Promise.reject(new Error('boom')) })).rejects.toThrow('boom');
+    await queueWork(db);
+    await app.syncAlarm(alarms);
+    expect(existing.has(ALARM_NAME)).toBe(true);
+  });
+
+  it.each(['onStartup', 'onAlarm', 'onDownloadChanged'] as const)('%s syncs the alarm even when the drain fails', async (trigger) => {
+    const { app, db } = await setup();
+    const { alarms, existing } = fakeAlarms();
+    await queueWork(db);
+    app.worker.drain = () => Promise.reject(new Error('drain failed'));
+    await expect(app.runWork(alarms, () => app[trigger]())).rejects.toThrow('drain failed');
+    expect(existing.has(ALARM_NAME)).toBe(true);
   });
 });
 

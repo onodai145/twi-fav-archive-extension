@@ -160,6 +160,30 @@ describe('handlePostsSeen', () => {
   });
 });
 
+describe('handlePostsSeen: one bad post', () => {
+  const OTHER = '2000000000000000002';
+  // Fails in the middle of the transaction, after the post record was written: the media id cannot become a key.
+  const bad = () => seenPost(ID, { media: [media('m1', { media_id: Object.create(null) as string })] }, true);
+  const good = () => seenPost(OTHER, {}, true);
+
+  it.each([
+    ['first', () => [bad(), good()]],
+    ['last', () => [good(), bad()]],
+  ])('keeps and counts the others when the bad one comes %s', async (_n, seen) => {
+    const { db, deps, like, diags } = await setup();
+    await like(ID);
+    await like(OTHER);
+    deps.cache.putMany = async () => undefined; // storage would normalize the bad value
+    expect(await handlePostsSeen(deps, { tabId: 1, cookieStoreId: 'firefox-default', seen: seen() })).toBe(1);
+    expect(await jobIds(db)).toEqual([`post:${OTHER}`]);
+    expect((await db.get('captures', captureKey('firefox-default', OTHER)))!.unresolved).toBe(false);
+    // The bad post is rolled back as a whole, and the failure is not silent.
+    expect((await db.get('captures', captureKey('firefox-default', ID)))!.unresolved).toBe(true);
+    expect(await db.get('posts', postKey(ID))).toMatchObject({ post: null, status: 'unresolved' });
+    expect(diags).toEqual([{ kind: 'listener_error' }]);
+  });
+});
+
 describe('missing data diagnostics', () => {
   const gappy = (favorited: boolean | null = null): SeenPost => ({ ...seenPost(ID, {}, favorited), gaps: ['missing_links', 'missing_author'] });
   const BOTH = [{ kind: 'missing_links' }, { kind: 'missing_author' }];

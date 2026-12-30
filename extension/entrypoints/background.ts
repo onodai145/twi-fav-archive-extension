@@ -26,8 +26,9 @@ export default defineBackground(() => {
     return app;
   });
 
-  const afterWork = async (a: App): Promise<void> => {
-    await a.syncAlarm(browser.alarms);
+  /** For events nobody waits for. A failure is left to the alarm, or to the next start. */
+  const runInBackground = (work: (a: App) => Promise<void>): void => {
+    void getApp().then((a) => a.runWork(browser.alarms, () => work(a))).catch(() => undefined);
   };
 
   // The filter must be created synchronously inside onBeforeRequest, so it cannot wait for IndexedDB.
@@ -47,29 +48,24 @@ export default defineBackground(() => {
     wr,
   );
 
-  browser.runtime.onStartup.addListener(() => {
-    void getApp().then(async (a) => { await a.onStartup(); await afterWork(a); });
-  });
-  browser.runtime.onInstalled.addListener(() => {
-    void getApp().then(async (a) => { await a.onStartup(); await afterWork(a); });
-  });
+  browser.runtime.onStartup.addListener(() => runInBackground((a) => a.onStartup()));
+  browser.runtime.onInstalled.addListener(() => runInBackground((a) => a.onStartup()));
   browser.tabs.onRemoved.addListener((tabId) => {
     void getApp().then((a) => a.onTabRemoved(tabId));
   });
   browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name !== 'drain') return;
-    void getApp().then(async (a) => { await a.onAlarm(); await afterWork(a); });
+    runInBackground((a) => a.onAlarm());
   });
   browser.downloads.onChanged.addListener((delta) => {
     if (!delta.state && !delta.error) return;
-    void getApp().then(async (a) => { await a.onDownloadChanged(); await afterWork(a); });
+    runInBackground((a) => a.onDownloadChanged());
   });
   browser.runtime.onMessage.addListener((msg: unknown) => {
     if (!isUiRequest(msg)) return undefined;
-    return getApp().then(async (a) => {
-      const res = await a.handleUiRequest(msg);
-      await afterWork(a);
-      return res;
-    });
+    return getApp().then((a) => a.runWork(browser.alarms, () => a.handleUiRequest(msg)));
   });
+
+  // Re-enabling the add-on fires neither onStartup nor onInstalled, so pending work is also resumed on every start.
+  runInBackground((a) => a.onStartup());
 });

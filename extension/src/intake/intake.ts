@@ -136,22 +136,43 @@ export async function handlePostsSeen(
   let resolved = 0;
   for (const s of ev.seen) {
     if (s.favorited !== true || skippedBySetting(s.post, settings)) continue;
-    const tx = intakeTx(deps.db);
-    const capKey = captureKey(cookie, s.post.post_id);
-    const cap = await tx.objectStore('captures').get(capKey);
+    try {
+      if (await resolveSeen(deps, s, cookie, settings, now)) resolved += 1;
+    } catch {
+      // One bad post must not hide the others, nor the work already queued for them.
+      report(deps, { kind: 'listener_error' });
+    }
+  }
+  return resolved;
+}
+
+/** Resolves the unresolved capture of one post, if there is one. All or nothing. */
+async function resolveSeen(deps: IntakeDeps, s: SeenPost, cookie: string, settings: Settings, now: Date): Promise<boolean> {
+  const tx = intakeTx(deps.db);
+  let captured = false;
+  try {
+    const cap = await tx.objectStore('captures').get(captureKey(cookie, s.post.post_id));
     if (!cap || !cap.unresolved) {
       await tx.done;
-      continue;
+      return false;
     }
     const postRec = await tx.objectStore('posts').get(postKey(s.post.post_id));
-    const captured = !postRec?.post;
+    captured = !postRec?.post;
     if (captured) {
       await writePostGraph(tx, { ...s.post, like_observed_at: cap.first_detected_at }, settings, now.toISOString(), now.getTime());
     }
     await tx.objectStore('captures').put({ ...cap, unresolved: false });
     await tx.done;
-    if (captured) reportGaps(deps, s);
-    resolved += 1;
+  } catch (e) {
+    // Without this, the records written before the error would be committed.
+    tx.done.catch(() => undefined);
+    try {
+      tx.abort();
+    } catch {
+      // already finished
+    }
+    throw e;
   }
-  return resolved;
+  if (captured) reportGaps(deps, s);
+  return true;
 }

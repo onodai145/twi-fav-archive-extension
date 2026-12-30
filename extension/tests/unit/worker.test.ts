@@ -397,6 +397,27 @@ describe('drain: download ownership check', () => {
   });
 });
 
+describe('drain: status lookup failures', () => {
+  it('leaves the job downloading and still handles the others', async () => {
+    const { sink, worker, like, job } = await setup();
+    await like();
+    await worker.drain();
+    const [postHandle, mediaHandle] = [sink.handleOf('post'), sink.handleOf('media')];
+    sink.complete(postHandle, `/dl/${DIR}/post.json`);
+    const status = sink.status.bind(sink);
+    sink.status = (h) => (h === mediaHandle ? Promise.reject(new Error('search failed')) : status(h));
+    await worker.drain();
+    expect(await job(jobIds.media(ID, 'm1'))).toMatchObject({ state: 'downloading', download_id: mediaHandle, attempts: 0 });
+    expect((await job(jobIds.post(ID)))!.state).toBe('completed');
+
+    sink.status = status;
+    sink.complete(mediaHandle, `/dl/${DIR}/01-photo.jpg`);
+    await worker.drain();
+    expect((await job(jobIds.media(ID, 'm1')))!.state).toBe('completed');
+    expect(sink.calls.filter((c) => c.kind === 'media')).toHaveLength(1); // never downloaded again
+  });
+});
+
 describe('drain: scheduling', () => {
   it('does not start a job twice when drain() is called concurrently', async () => {
     const { sink, worker, like } = await setup();

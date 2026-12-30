@@ -54,6 +54,8 @@ export interface App {
   onAlarm(): Promise<void>;
   onDownloadChanged(): Promise<void>;
   syncAlarm(alarms: AlarmsLike): Promise<void>;
+  /** Runs `work`, then syncs the alarm even if it failed: the alarm is what retries it. */
+  runWork<T>(alarms: AlarmsLike, work: () => Promise<T>): Promise<T>;
 }
 
 export function createApp(deps: AppDeps): App {
@@ -96,6 +98,18 @@ export function createApp(deps: AppDeps): App {
     },
   };
 
+  // Serialized: a call that saw no work must not clear the alarm after a newer call decided to keep it.
+  let alarmChain: Promise<unknown> = Promise.resolve();
+  const syncAlarm = (alarms: AlarmsLike): Promise<void> => {
+    const run = alarmChain.then(async () => {
+      if (!(await worker.hasPendingWork())) await alarms.clear(ALARM_NAME);
+      // Creating an existing alarm again would restart its countdown and postpone the retry.
+      else if (!(await alarms.get(ALARM_NAME))) await alarms.create(ALARM_NAME, { periodInMinutes: 1, delayInMinutes: 1 });
+    });
+    alarmChain = run.catch(() => undefined);
+    return run;
+  };
+
   return {
     worker,
     consumers: () => consumers,
@@ -131,10 +145,13 @@ export function createApp(deps: AppDeps): App {
     onAlarm: () => worker.drain(),
     onDownloadChanged: () => worker.drain(),
 
-    async syncAlarm(alarms) {
-      if (!(await worker.hasPendingWork())) await alarms.clear(ALARM_NAME);
-      // Creating an existing alarm again would restart its countdown and postpone the retry.
-      else if (!(await alarms.get(ALARM_NAME))) await alarms.create(ALARM_NAME, { periodInMinutes: 1, delayInMinutes: 1 });
+    syncAlarm,
+    async runWork(alarms, work) {
+      try {
+        return await work();
+      } finally {
+        await syncAlarm(alarms);
+      }
     },
   };
 }

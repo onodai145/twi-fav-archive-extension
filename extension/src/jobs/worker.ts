@@ -1,5 +1,5 @@
 import { POST_FILE, basename, mediaFileName, postDirectory, resultFileName, validateMediaUrl } from '../archive/paths';
-import type { ArchiveSink } from '../archive/sink';
+import type { ArchiveSink, SaveStatus } from '../archive/sink';
 import type { JobState, MediaStatus } from '../archive/types';
 import { jobIds, mediaKey, newJob, postKey, workTx, type ArchiveDb, type JobRecord, type WorkTx } from '../storage/db';
 import type { Settings } from '../storage/settings';
@@ -227,7 +227,12 @@ export function createWorker(deps: WorkerDeps): Worker {
         if ((job.lease_until ?? 0) <= deps.now()) await requeue(job);
         continue;
       }
-      const st = await sink.status(job.download_id);
+      let st: SaveStatus;
+      try {
+        st = await sink.status(job.download_id);
+      } catch {
+        continue; // Unknown is not 'missing': treating it so would download the file again. Checked on the next drain.
+      }
       if (st.state === 'missing' || (st.filename && !(await isOwnFile(job, st.filename)))) await loseDownload(job);
       else if (st.state === 'complete') await finalizeComplete(job, st.filename);
       else if (st.state === 'interrupted') await failJob(job, st.error);
