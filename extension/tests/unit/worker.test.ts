@@ -26,9 +26,9 @@ async function setup(settings: Partial<Settings> = {}) {
   const getSettings = async () => full;
   const intake: IntakeDeps = { db, cache, getSettings, now: () => new Date(clock.t) };
   const worker = createWorker({ db, sink, getSettings, now: () => clock.t });
-  const like = async (media: PostMedia[] = [photo('m1')]) => {
-    await cache.putMany(1, [seenPost(ID, { media })]);
-    return handleLikeObserved(intake, { postId: ID, tabId: 1, cookieStoreId: 'c', requestId: 'r', observedAt: '2026-12-29T09:00:30Z' });
+  const like = async (media: PostMedia[] = [photo('m1')], postId = ID) => {
+    await cache.putMany(1, [seenPost(postId, { media })]);
+    return handleLikeObserved(intake, { postId, tabId: 1, cookieStoreId: 'c', requestId: 'r', observedAt: '2026-12-29T09:00:30Z' });
   };
   const job = (id: string) => db.get('jobs', id);
   return { db, sink, clock, worker, like, job, getSettings };
@@ -268,7 +268,7 @@ describe('drain: download ownership check', () => {
   ) {
     expect(ctx.sink.calls.filter((c) => c.kind === kind)).toHaveLength(2);
     expect(await ctx.job(jobId)).toMatchObject({
-      state: 'downloading', attempts: 0, last_error: null, download_id: ctx.sink.handleOf(kind),
+      state: 'downloading', attempts: 1, last_error: 'download_lost', download_id: ctx.sink.handleOf(kind),
     });
     expect(ctx.sink.released).toContain(oldHandle);
   }
@@ -362,6 +362,39 @@ describe('drain: download ownership check', () => {
     await ctx.worker.drain();
     await expectRequeued(ctx, 'post', jobIds.post(ID), ctx.handle);
   });
+
+  it.each([
+    ['missing', { state: 'missing' } as const],
+    ['reported under a foreign filename', { state: 'complete', filename: FOREIGN, size: 1 } as const],
+  ])('gives up after a bounded number of downloads when every one is %s', async (_label, status) => {
+    const { sink, clock, worker, like, job } = await setup();
+    sink.status = async () => status;
+    await like([]);
+    await worker.drain();
+    // first loss re-issues at once; the second one backs off
+    expect(sink.calls).toHaveLength(2);
+    expect(await job(jobIds.post(ID))).toMatchObject({
+      state: 'retry_wait', attempts: 2, last_error: 'download_lost', next_run_at: clock.t + 120_000,
+    });
+
+    for (let i = 0; i < 10; i++) {
+      clock.t += 600_000;
+      await worker.drain();
+    }
+    expect(await job(jobIds.post(ID))).toMatchObject({ state: 'failed', attempts: 4, last_error: 'download_lost' });
+    const posts = sink.calls.filter((c) => c.kind === 'post');
+    expect(posts).toHaveLength(4);
+    expect(sink.released).toEqual(expect.arrayContaining(posts.map((c) => c.handle)));
+  });
+
+  it('does not count an expired lease without a download id as a failure', async () => {
+    const { db, clock, worker, like, job } = await setup();
+    await like([]);
+    const j = (await job(jobIds.post(ID)))!;
+    await db.put('jobs', { ...j, state: 'downloading', lease_until: clock.t - 1, download_id: null });
+    await worker.drain();
+    expect(await job(jobIds.post(ID))).toMatchObject({ state: 'downloading', attempts: 0, last_error: null });
+  });
 });
 
 describe('drain: scheduling', () => {
@@ -372,12 +405,38 @@ describe('drain: scheduling', () => {
     expect(summary(sink)).toEqual([`media:${DIR}/01-photo.jpg`, `post:${DIR}/post.json`]);
   });
 
-  it('writes results in their own lane, so they neither wait for nor block downloads', async () => {
-    const { sink, worker, like } = await setup({ concurrency: 1 });
+  it('never exceeds the concurrency limit when a completion enqueues a result while media are waiting', async () => {
+    const OTHER = '2000000000000000002';
+    const { db, sink, worker, like } = await setup({ concurrency: 2 });
+    const downloading = () => db.countFromIndex('jobs', 'by-state', 'downloading');
+    const completeInFlight = () => {
+      for (const c of sink.calls) if (!sink.statuses.has(c.handle)) sink.complete(c.handle, `/dl/${c.path}`);
+    };
+    await like();
+    await worker.drain();
+    await like([photo('m2'), photo('m3', 2)], OTHER);
+    completeInFlight(); // the first post is done: its result competes with the second post's downloads
+    await worker.drain();
+    expect(await downloading()).toBe(2);
+
+    for (let i = 0; i < 10 && (await worker.hasPendingWork()); i++) {
+      completeInFlight();
+      await worker.drain();
+      expect(await downloading()).toBeLessThanOrEqual(2);
+    }
+    expect(await worker.hasPendingWork()).toBe(false);
+    expect(sink.calls.filter((c) => c.kind === 'result')).toHaveLength(2);
+  });
+
+  it('holds a result back while its post still has downloads to run', async () => {
+    const { sink, worker, like } = await setup({ concurrency: 4 });
     await like([photo('m1'), photo('m2', 2)]);
     await worker.drain();
-    sink.complete(sink.handleOf('media'), `/dl/${DIR}/01-photo.jpg`);
-    await worker.drain();
-    expect(sink.calls.map((c) => c.kind)).toEqual(['media', 'media', 'result']);
+    sink.complete(sink.handleOf('post'), `/dl/${DIR}/post.json`);
+    sink.complete(sink.handleOf('media', 0), `/dl/${DIR}/01-photo.jpg`);
+    await worker.drain(); // m2 is still downloading
+    sink.interrupt(sink.handleOf('media'), 'NETWORK_FAILED');
+    await worker.drain(); // m2 is waiting for its retry
+    expect(sink.calls.filter((c) => c.kind === 'result')).toEqual([]);
   });
 });

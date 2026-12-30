@@ -29,7 +29,7 @@ const PENDING: JobState[] = ['queued', 'downloading', 'retry_wait'];
 /**
  * IndexedDB is the source of truth. drain() is idempotent and single-flight: it first reconciles jobs that are
  * 'downloading' with the download history (so a restart never re-issues a finished download), then starts due jobs
- * up to the concurrency limit (see startEligible for the two lanes).
+ * up to the concurrency limit.
  */
 export function createWorker(deps: WorkerDeps): Worker {
   const { db, sink } = deps;
@@ -182,9 +182,18 @@ export function createWorker(deps: WorkerDeps): Worker {
     }
   }
 
-  async function requeue(job: JobRecord): Promise<void> {
-    await mutate(job.id, (j) => ({ ...j, state: 'queued', download_id: null, lease_until: null }));
+  async function requeue(job: JobRecord, changes: Partial<JobRecord> = {}): Promise<void> {
+    await mutate(job.id, (j) => ({ ...j, ...changes, state: 'queued', download_id: null, lease_until: null }));
     if (job.download_id !== null) sink.release(job.download_id);
+  }
+
+  /**
+   * A started download that is gone, or is not ours, counts as a failure so that re-downloads stay bounded. The first
+   * loss is re-issued at once; later ones back off and eventually fail.
+   */
+  async function loseDownload(job: JobRecord): Promise<void> {
+    if (job.attempts === 0) await requeue(job, { attempts: 1, last_error: 'download_lost' });
+    else await failJob(job, 'download_lost');
   }
 
   /** The file name this job asked the sink to write, or null if it cannot be derived. */
@@ -219,19 +228,23 @@ export function createWorker(deps: WorkerDeps): Worker {
         continue;
       }
       const st = await sink.status(job.download_id);
-      if (st.state === 'missing' || (st.filename && !(await isOwnFile(job, st.filename)))) await requeue(job);
+      if (st.state === 'missing' || (st.filename && !(await isOwnFile(job, st.filename)))) await loseDownload(job);
       else if (st.state === 'complete') await finalizeComplete(job, st.filename);
       else if (st.state === 'interrupted') await failJob(job, st.error);
     }
   }
 
-  /**
-   * Post/media downloads and result writes are two separate lanes, each capped at the concurrency setting, so that
-   * bookkeeping writes never starve downloads (and stay bounded themselves).
-   */
+  /** A result snapshot waits until its post has no post/media download left to run. */
+  async function hasPendingDownloads(postId: string): Promise<boolean> {
+    const jobs = await db.getAllFromIndex('jobs', 'by-post', postId);
+    return jobs.some((j) => j.kind !== 'result' && PENDING.includes(j.state));
+  }
+
   async function startEligible(): Promise<number> {
     const settings = await deps.getSettings();
-    const active = await db.getAllFromIndex('jobs', 'by-state', 'downloading');
+    const active = await db.countFromIndex('jobs', 'by-state', 'downloading');
+    const slots = settings.concurrency - active;
+    if (slots <= 0) return 0;
     const now = deps.now();
     const due = [
       ...(await db.getAllFromIndex('jobs', 'by-state', 'queued')),
@@ -239,13 +252,14 @@ export function createWorker(deps: WorkerDeps): Worker {
     ]
       .filter((j) => j.next_run_at <= now)
       .sort((a, b) => a.next_run_at - b.next_run_at);
-    const pick = (isResult: boolean): JobRecord[] => {
-      const inLane = (j: JobRecord): boolean => (j.kind === 'result') === isResult;
-      return due.filter(inLane).slice(0, Math.max(0, settings.concurrency - active.filter(inLane).length));
-    };
-    const pool = [...pick(false), ...pick(true)];
-    for (const j of pool) await startJob(j);
-    return pool.length;
+    let started = 0;
+    for (const j of due) {
+      if (started >= slots) break;
+      if (j.kind === 'result' && (await hasPendingDownloads(j.post_id))) continue;
+      await startJob(j);
+      started++;
+    }
+    return started;
   }
 
   let running: Promise<void> | null = null;
