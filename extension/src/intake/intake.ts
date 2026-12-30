@@ -1,0 +1,138 @@
+import { validateMediaUrl } from '../archive/paths';
+import type { Post, PostMedia, SeenPost } from '../archive/types';
+import type { PostCache } from '../cache/post-cache';
+import { captureKey, intakeTx, jobIds, mediaKey, newJob, postKey, type ArchiveDb, type IntakeTx } from '../storage/db';
+import type { Settings } from '../storage/settings';
+
+export interface IntakeDeps {
+  db: ArchiveDb;
+  cache: PostCache;
+  getSettings(): Promise<Settings>;
+  now(): Date;
+}
+export type IntakeOutcome = 'disabled' | 'created' | 'unresolved' | 'already_captured' | 'resolved' | 'skipped_by_setting';
+
+export interface LikeEvent {
+  postId: string;
+  tabId: number;
+  cookieStoreId: string | null;
+  requestId: string;
+  observedAt: string;
+}
+
+const isExcluded = (m: PostMedia, s: Settings): boolean => {
+  if (m.status !== 'queued') return false;
+  if (m.type === 'photo') return !s.saveImages;
+  if (m.type === 'video' || m.type === 'animated_gif') return !s.saveVideos;
+  return false;
+};
+
+const skippedBySetting = (post: Post, s: Settings): boolean => post.media.length === 0 && !s.saveTextOnly;
+
+/** Writes the post, its media and its jobs. Job ids are deterministic, so re-running is idempotent. */
+async function writePostGraph(tx: IntakeTx, post: Post, settings: Settings, nowIso: string, nowMs: number): Promise<void> {
+  const media = post.media.map((m) =>
+    isExcluded(m, settings) ? { ...m, status: 'unsupported' as const, error_code: 'excluded_by_setting' } : m,
+  );
+  const id = post.post_id;
+  await tx.objectStore('posts').put({
+    key: postKey(id), post_id: id, post: { ...post, media }, status: 'in_progress',
+    result_seq: 0, last_result: null, created_at: nowIso, updated_at: nowIso,
+  });
+  for (const m of media) {
+    const v = validateMediaUrl(m.source_url);
+    await tx.objectStore('media').put({
+      key: mediaKey(id, m.media_id), post_id: id, media_id: m.media_id, position: m.position, type: m.type,
+      source_url: m.source_url, ext: v.ok ? v.ext : null, status: m.status, attempts: 0, download_id: null,
+      local_name: null, error_code: m.error_code, updated_at: nowIso,
+    });
+  }
+  const jobs = tx.objectStore('jobs');
+  await jobs.put(newJob(jobIds.post(id), 'post', id, null, nowMs));
+  for (const m of media) {
+    if (m.status === 'queued') await jobs.put(newJob(jobIds.media(id, m.media_id), 'media', id, m.media_id, nowMs));
+  }
+}
+
+export async function handleLikeObserved(deps: IntakeDeps, ev: LikeEvent): Promise<IntakeOutcome> {
+  const settings = await deps.getSettings();
+  if (!settings.autoSave) return 'disabled';
+  const seen = await deps.cache.get(ev.tabId, ev.postId); // non-IndexedDB await: do it before opening the transaction
+  const now = deps.now();
+  const cookie = ev.cookieStoreId ?? 'default';
+  const capKey = captureKey(cookie, ev.postId);
+
+  const tx = intakeTx(deps.db);
+  const existing = await tx.objectStore('captures').get(capKey);
+  if (existing && !existing.unresolved) {
+    await tx.done;
+    return 'already_captured';
+  }
+  if (!seen) {
+    if (!existing) {
+      await tx.objectStore('captures').put({
+        key: capKey, cookie_store_id: cookie, post_id: ev.postId, source: 'like_event',
+        first_detected_at: ev.observedAt, unresolved: true,
+      });
+      const postRec = await tx.objectStore('posts').get(postKey(ev.postId));
+      if (!postRec) {
+        await tx.objectStore('posts').put({
+          key: postKey(ev.postId), post_id: ev.postId, post: null, status: 'unresolved',
+          result_seq: 0, last_result: null, created_at: now.toISOString(), updated_at: now.toISOString(),
+        });
+      }
+    }
+    await tx.done;
+    return 'unresolved';
+  }
+  if (skippedBySetting(seen.post, settings)) {
+    await tx.done;
+    return 'skipped_by_setting';
+  }
+  const postRec = await tx.objectStore('posts').get(postKey(ev.postId));
+  const alreadySaved = !!postRec?.post; // saved earlier from another container
+  if (!alreadySaved) {
+    await writePostGraph(tx, { ...seen.post, like_observed_at: ev.observedAt }, settings, now.toISOString(), now.getTime());
+  }
+  await tx.objectStore('captures').put({
+    key: capKey, cookie_store_id: cookie, post_id: ev.postId, source: 'like_event',
+    first_detected_at: existing?.first_detected_at ?? ev.observedAt, unresolved: false,
+  });
+  await tx.done;
+  if (alreadySaved) return 'already_captured';
+  return existing ? 'resolved' : 'created';
+}
+
+/**
+ * Caches the seen posts, then rescues captures that were unresolved: if the viewer had already liked the post
+ * (legacy.favorited), the earlier observed like is completed. A post is never saved merely because it was displayed.
+ */
+export async function handlePostsSeen(
+  deps: IntakeDeps,
+  ev: { tabId: number; cookieStoreId: string | null; seen: SeenPost[] },
+): Promise<number> {
+  await deps.cache.putMany(ev.tabId, ev.seen);
+  const settings = await deps.getSettings();
+  if (!settings.autoSave) return 0;
+  const now = deps.now();
+  const cookie = ev.cookieStoreId ?? 'default';
+  let resolved = 0;
+  for (const s of ev.seen) {
+    if (s.favorited !== true || skippedBySetting(s.post, settings)) continue;
+    const tx = intakeTx(deps.db);
+    const capKey = captureKey(cookie, s.post.post_id);
+    const cap = await tx.objectStore('captures').get(capKey);
+    if (!cap || !cap.unresolved) {
+      await tx.done;
+      continue;
+    }
+    const postRec = await tx.objectStore('posts').get(postKey(s.post.post_id));
+    if (!postRec?.post) {
+      await writePostGraph(tx, { ...s.post, like_observed_at: cap.first_detected_at }, settings, now.toISOString(), now.getTime());
+    }
+    await tx.objectStore('captures').put({ ...cap, unresolved: false });
+    await tx.done;
+    resolved += 1;
+  }
+  return resolved;
+}
