@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>X Like Archive</title>
+    <style>
+      body { font: 13px system-ui, sans-serif; min-width: 280px; margin: 0; padding: 12px; }
+      h1 { font-size: 14px; margin: 0 0 8px; }
+      dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 8px 0; }
+      dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; }
+      .warn { color: #b45309; font-weight: 600; }
+      .row { display: flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+      #msg { margin-top: 8px; min-height: 1.2em; color: #555; }
+    </style>
+  </head>
+  <body>
+    <h1>X Like Archive</h1>
+    <label><input type="checkbox" id="autoSave" /> 新しいいいねを自動保存する</label>
+    <dl id="summary"></dl>
+    <div class="row">
+      <button id="retry" type="button">失敗を再試行</button>
+      <button id="drain" type="button">今すぐ実行</button>
+      <button id="options" type="button">設定・診断</button>
+    </div>
+    <div id="msg" role="status"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

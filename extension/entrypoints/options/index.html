@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>X Like Archive 設定</title>
+    <meta name="manifest.open_in_tab" content="true" />
+    <style>
+      body { font: 14px system-ui, sans-serif; max-width: 640px; margin: 24px auto; padding: 0 16px; }
+      fieldset { margin: 16px 0; }
+      label { display: block; margin: 6px 0; }
+      pre { background: #f4f4f4; padding: 8px; overflow: auto; max-height: 280px; font-size: 12px; }
+      #msg { min-height: 1.2em; color: #555; }
+    </style>
+  </head>
+  <body>
+    <h1>X Like Archive 設定</h1>
+    <form id="form">
+      <fieldset>
+        <legend>保存</legend>
+        <label><input type="checkbox" id="autoSave" /> 新しいいいねを自動保存する</label>
+        <label><input type="checkbox" id="saveImages" /> 画像を保存する</label>
+        <label><input type="checkbox" id="saveVideos" /> 動画・GIFを保存する</label>
+        <label><input type="checkbox" id="saveTextOnly" /> メディアのない投稿も保存する</label>
+      </fieldset>
+      <fieldset>
+        <legend>保存先と同時実行</legend>
+        <label>保存先フォルダー（ダウンロードフォルダーからの相対パス）
+          <input type="text" id="baseFolder" />
+        </label>
+        <label>同時ダウンロード数（1〜4）
+          <input type="number" id="concurrency" min="1" max="4" />
+        </label>
+      </fieldset>
+      <button type="submit">保存</button>
+    </form>
+    <div id="msg" role="status"></div>
+    <h2>保留中の投稿</h2>
+    <p>いいねは観測できたが、本文を取得できなかった投稿のID。タイムラインなどで再表示されると自動で保存されます。</p>
+    <pre id="unresolved"></pre>
+    <button id="retry" type="button">失敗したジョブを再試行</button>
+    <h2>診断</h2>
+    <p>通信の観測で起きたイベント（本文は含まない）。</p>
+    <button id="reload" type="button">更新</button>
+    <pre id="events"></pre>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
