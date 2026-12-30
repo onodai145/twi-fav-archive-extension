@@ -18,6 +18,19 @@ export const ALARM_NAME = 'drain';
 export interface AlarmsLike {
   create(name: string, info: { periodInMinutes: number; delayInMinutes?: number }): void | Promise<void>;
   clear(name: string): Promise<boolean>;
+  get(name: string): Promise<unknown>;
+}
+
+/** Runs `factory` once and shares the result. A failure is not cached: the next call tries again. */
+export function lazy<T>(factory: () => Promise<T>): () => Promise<T> {
+  let cached: Promise<T> | null = null;
+  return () => {
+    cached ??= factory().catch((e: unknown) => {
+      cached = null;
+      throw e;
+    });
+    return cached;
+  };
 }
 
 export interface AppDeps {
@@ -26,6 +39,7 @@ export interface AppDeps {
   local: KeyValueStore; // browser.storage.local
   sink: ArchiveSink;
   now(): Date;
+  onWorkQueued(): void | Promise<void>; // new jobs were committed; arm the retry alarm
 }
 
 export type Consumers = Pick<DetectorDeps, 'onPostsSeen' | 'onLikeObserved' | 'onDiagnostic'>;
@@ -54,6 +68,16 @@ export function createApp(deps: AppDeps): App {
     p.catch(() => undefined);
   };
 
+  // A download that fails to start raises no downloads.onChanged event, so the alarm is armed here, while the jobs
+  // are still queued.
+  const workQueued = async (): Promise<void> => {
+    try {
+      await deps.onWorkQueued();
+    } finally {
+      safe(worker.drain());
+    }
+  };
+
   const consumers: Consumers = {
     onDiagnostic: (d) => safe(diagnostics.record(d)),
     async onPostsSeen(e) {
@@ -64,11 +88,11 @@ export function createApp(deps: AppDeps): App {
       }
       if (seen.length === 0) return;
       const resolved = await handlePostsSeen(intake, { tabId: e.tabId, cookieStoreId: e.cookieStoreId, seen });
-      if (resolved > 0) safe(worker.drain());
+      if (resolved > 0) await workQueued();
     },
     async onLikeObserved(e) {
       const outcome = await handleLikeObserved(intake, e);
-      if (outcome === 'created' || outcome === 'resolved') safe(worker.drain());
+      if (outcome === 'created' || outcome === 'resolved') await workQueued();
     },
   };
 
@@ -108,8 +132,9 @@ export function createApp(deps: AppDeps): App {
     onDownloadChanged: () => worker.drain(),
 
     async syncAlarm(alarms) {
-      if (await worker.hasPendingWork()) await alarms.create(ALARM_NAME, { periodInMinutes: 1, delayInMinutes: 1 });
-      else await alarms.clear(ALARM_NAME);
+      if (!(await worker.hasPendingWork())) await alarms.clear(ALARM_NAME);
+      // Creating an existing alarm again would restart its countdown and postpone the retry.
+      else if (!(await alarms.get(ALARM_NAME))) await alarms.create(ALARM_NAME, { periodInMinutes: 1, delayInMinutes: 1 });
     },
   };
 }

@@ -1,31 +1,30 @@
 import { startDetector } from '../src/adapters/x/detector';
 import type { StreamFilter } from '../src/adapters/x/response-tap';
-import { createApp, type App } from '../src/app/runtime';
+import { createApp, lazy, type App } from '../src/app/runtime';
 import { isUiRequest } from '../src/app/messages';
 import { LocalSink } from '../src/archive/local-sink';
 import { openArchiveDb } from '../src/storage/db';
 
 export default defineBackground(() => {
   // Event-page rule: every listener is registered synchronously, at the top level, on every start.
-  let appPromise: Promise<App> | null = null;
-  const getApp = (): Promise<App> => {
-    appPromise ??= openArchiveDb().then((db) =>
-      createApp({
-        db,
-        session: browser.storage.session,
-        local: browser.storage.local,
-        sink: new LocalSink(
-          {
-            download: (o) => browser.downloads.download(o),
-            search: (q) => browser.downloads.search(q),
-          },
-          { create: (b) => URL.createObjectURL(b), revoke: (u) => URL.revokeObjectURL(u) },
-        ),
-        now: () => new Date(),
-      }),
-    );
-    return appPromise;
-  };
+  const getApp = lazy(async (): Promise<App> => {
+    const db = await openArchiveDb();
+    const app: App = createApp({
+      db,
+      session: browser.storage.session,
+      local: browser.storage.local,
+      sink: new LocalSink(
+        {
+          download: (o) => browser.downloads.download(o),
+          search: (q) => browser.downloads.search(q),
+        },
+        { create: (b) => URL.createObjectURL(b), revoke: (u) => URL.revokeObjectURL(u) },
+      ),
+      now: () => new Date(),
+      onWorkQueued: () => app.syncAlarm(browser.alarms),
+    });
+    return app;
+  });
 
   const afterWork = async (a: App): Promise<void> => {
     await a.syncAlarm(browser.alarms);
@@ -40,12 +39,7 @@ export default defineBackground(() => {
       createFilter: (requestId) => wr.filterResponseData(requestId) as StreamFilter,
       now: () => new Date(),
       onPostsSeen: async (e) => (await getApp()).consumers().onPostsSeen(e),
-      // Arm the alarm here too: if a download fails to start, no downloads.onChanged follows to schedule the retry.
-      onLikeObserved: async (e) => {
-        const a = await getApp();
-        await a.consumers().onLikeObserved(e);
-        await afterWork(a);
-      },
+      onLikeObserved: async (e) => (await getApp()).consumers().onLikeObserved(e),
       onDiagnostic: (d) => {
         void getApp().then((a) => a.consumers().onDiagnostic(d)).catch(() => undefined);
       },
