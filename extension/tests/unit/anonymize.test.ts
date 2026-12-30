@@ -47,7 +47,7 @@ describe('anonymizeResponse', () => {
     for (const v of [REAL.id, REAL.user, REAL.screen, REAL.name, REAL.text, 'private.example.org', REAL.mediaFile, 'realvideo', 'Tokyo', 'SECRET_TOKEN_VALUE', 'Twitter Web App', 'user_id_str', REAL.createdAt, '09:41:37', '2026']) {
       expect(text).not.toContain(v);
     }
-    expect(findLeaks(text, originals, syntheticIds)).toEqual([]);
+    expect(findLeaks(JSON.parse(text), originals, syntheticIds)).toEqual([]);
   });
   it('keeps a shape that the normalizer still understands', () => {
     const { output } = anonymizeResponse(wrap());
@@ -75,7 +75,6 @@ describe('anonymizeResponse', () => {
       rawTweet({
         rest_id,
         core: { user_results: { result: { rest_id: REAL.user, legacy: { screen_name: REAL.screen, created_at: account } } } },
-        // Not the builder defaults: "sample text" would match the synthetic text in the leak check.
         legacy: { created_at, full_text: 'private words', entities: {} },
         ...over,
       });
@@ -94,7 +93,7 @@ describe('anonymizeResponse', () => {
       expect(text).not.toContain(v);
     }
     expect(originals).toEqual(expect.arrayContaining([shared, quoted, REAL.createdAt]));
-    expect(findLeaks(text, originals, syntheticIds)).toEqual([]);
+    expect(findLeaks(JSON.parse(text), originals, syntheticIds)).toEqual([]);
 
     const dates = new Map(
       extractTweetNodes(output).map((n) => [n.rest_id, normalizeTweet(n, '2026-12-29T09:01:00Z')!.post.created_at]),
@@ -128,24 +127,79 @@ describe('anonymizeResponse', () => {
 });
 
 describe('findLeaks', () => {
-  it('flags an original value that survived, without echoing it', () => {
-    const leaks = findLeaks('{"x":"real_person_x"}', ['real_person_x'], []);
-    expect(leaks).toEqual(['original_value']);
+  const ID = '2000000000000000001';
+  const wrapNode = (node: unknown) => ({ data: { fixture_nodes: [node] } });
+  const at = (path: string) => `$.data.fixture_nodes[0].${path}`;
+  const user = (legacy: unknown) => ({ core: { user_results: { result: { legacy } } } });
+
+  it('does not block a clean output because a real value is a common word', () => {
+    const input = rawTweet({
+      rest_id: REAL.id,
+      core: { user_results: { result: { rest_id: REAL.user, legacy: { screen_name: 'media', name: 'User' } } } },
+      legacy: {
+        full_text: 'text',
+        created_at: REAL.createdAt,
+        entities: { hashtags: [{ text: 'photo' }, { text: 'a' }], urls: [{ expanded_url: 'https://example.com/' }] },
+        extended_entities: { media: [photoEntity('5550001112223334445', REAL.mediaFile)] },
+      },
+    });
+    const { output, originals, syntheticIds } = anonymizeResponse({ data: input });
+    expect(originals).toEqual(expect.arrayContaining(['photo', 'User', 'a', 'media', 'text']));
+    expect(findLeaks(output, originals, syntheticIds)).toEqual([]);
   });
-  it('flags a long digit run that is not a synthetic id', () => {
-    expect(findLeaks('{"id":"1876543210987654321"}', [], ['2000000000000000001'])).toEqual(['unknown_long_number']);
-    expect(findLeaks('{"id":"2000000000000000001"}', [], ['2000000000000000001'])).toEqual([]);
+  it('detects a two-character real name that was copied through', () => {
+    const node = rawTweet({ rest_id: REAL.id, core: { user_results: { result: { rest_id: REAL.user, legacy: { screen_name: REAL.screen, name: 'Li' } } } } });
+    const { output, originals, syntheticIds } = anonymizeResponse({ data: node });
+    output.data.fixture_nodes[0]!.core.user_results.result.legacy.name = 'Li';
+    expect(findLeaks(output, originals, syntheticIds)).toEqual([
+      `original_value at ${at('core.user_results.result.legacy.name')}`,
+      `unexpected_string at ${at('core.user_results.result.legacy.name')}`,
+    ]);
   });
-  it('flags credential-looking strings', () => {
-    expect(findLeaks('{"h":"Bearer abc"}', [], [])).toEqual(['credential_marker']);
-    expect(findLeaks('{"h":"ct0=abc"}', [], [])).toEqual(['credential_marker']);
-    expect(findLeaks('{"h":"auth_token"}', [], [])).toEqual(['credential_marker']);
+  it('detects a real value that happens to look synthetic', () => {
+    expect(findLeaks(wrapNode(user({ screen_name: 'user_7' })), ['user_7'], [])).toEqual([
+      `original_value at ${at('core.user_results.result.legacy.screen_name')}`,
+    ]);
   });
-  it('flags a surviving original that JSON escaping rewrites', () => {
-    const original = 'first line\nsaid "secret" C:\\path';
-    expect(findLeaks(JSON.stringify({ x: original }), [original], [])).toEqual(['original_value']);
+  it('compares by equality, and not against enum fields', () => {
+    const node = { legacy: { full_text: 'sample text 1', extended_entities: { media: [{ type: 'photo' }] } } };
+    expect(findLeaks(wrapNode(node), ['photo', 'sample', 'text'], [])).toEqual([]);
   });
-  it('ignores very short originals that would match by chance', () => {
-    expect(findLeaks('{"a":"ab"}', ['ab'], [])).toEqual([]);
+
+  it.each([
+    ['full_text', { legacy: { full_text: 'sample text 1 and more' } }, 'legacy.full_text'],
+    ['text of a hashtag', { legacy: { entities: { hashtags: [{ text: 'cats' }] } } }, 'legacy.entities.hashtags[0].text'],
+    ['type', { legacy: { extended_entities: { media: [{ type: 'Li' }] } } }, 'legacy.extended_entities.media[0].type'],
+    ['content_type', { legacy: { video_info: { variants: [{ content_type: 'x' }] } } }, 'legacy.video_info.variants[0].content_type'],
+    ['created_at', { legacy: { created_at: REAL.createdAt } }, 'legacy.created_at'],
+    ['media_url_https', { legacy: { media: [{ media_url_https: 'https://pbs.twimg.com/media/Real.jpg' }] } }, 'legacy.media[0].media_url_https'],
+    ['a container key', { legacy: { entities: { hashtags: ['x'] } } }, 'legacy.entities.hashtags[0]'],
+    ['a number of digits no synthetic value has', user({ screen_name: 'user_1876543210987654321' }), 'core.user_results.result.legacy.screen_name'],
+    ['a credential', { legacy: { full_text: 'Bearer abc' } }, 'legacy.full_text'],
+  ])('detects an unknown string under %s', (_n, node, path) => {
+    expect(findLeaks(wrapNode(node), [], [])).toEqual([`unexpected_string at ${at(path)}`]);
+  });
+  it('detects a key that is not part of the projected shape, without echoing it', () => {
+    for (const key of ['real_person_x', 'auth_token', 'constructor']) {
+      expect(findLeaks(wrapNode({ [key]: 'v' }), [], [])).toEqual([`unexpected_key at ${at('<unknown>')}`]);
+    }
+  });
+  it('checks ids against the synthetic set, as strings and as numbers', () => {
+    expect(findLeaks(wrapNode({ rest_id: ID }), [], [ID])).toEqual([]);
+    expect(findLeaks(wrapNode({ rest_id: REAL.id }), [], [ID])).toEqual([`unknown_id at ${at('rest_id')}`]);
+    expect(findLeaks(wrapNode({ legacy: { quoted_status_id_str: 'abc' } }), [], [ID])).toEqual([`unknown_id at ${at('legacy.quoted_status_id_str')}`]);
+    expect(findLeaks(wrapNode({ rest_id: 12345 }), [], [ID])).toEqual([`unexpected_value at ${at('rest_id')}`]);
+  });
+  it('accepts numbers and booleans only where the projection writes them', () => {
+    const variant = (bitrate: unknown) => wrapNode({ legacy: { video_info: { variants: [{ bitrate }] } } });
+    expect(findLeaks(variant(950000), [], [])).toEqual([]);
+    expect(findLeaks(variant(1234509876543210), [], [])).toEqual([`unexpected_value at ${at('legacy.video_info.variants[0].bitrate')}`]);
+    expect(findLeaks(wrapNode({ legacy: { favorited: true } }), [], [])).toEqual([]);
+    expect(findLeaks(wrapNode({ legacy: { full_text: true } }), [], [])).toEqual([`unexpected_value at ${at('legacy.full_text')}`]);
+  });
+  it('never echoes a leaked value', () => {
+    const leaks = findLeaks(wrapNode(user({ screen_name: REAL.screen, name: REAL.name })), [REAL.screen, REAL.name], []);
+    expect(leaks).toHaveLength(4);
+    for (const v of [REAL.screen, REAL.name]) expect(leaks.join()).not.toContain(v);
   });
 });

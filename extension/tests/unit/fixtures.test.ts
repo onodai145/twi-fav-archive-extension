@@ -16,10 +16,10 @@ describe('anonymized fixtures', () => {
   for (const f of files) {
     describe(f, () => {
       const text = readFileSync(join(DIR, f), 'utf8');
-      it('contains no long non-synthetic numbers or credential markers', () => {
+      it('contains only synthetic values', () => {
         // Real post ids can start with "2000", so match the exact synthetic shape (base + small n).
         const syn = new Set(text.match(/\b(?:[23]0{12}\d{6}|90{11}\d{6})\b/g) ?? []);
-        expect(findLeaks(text, [], [...syn])).toEqual([]);
+        expect(findLeaks(JSON.parse(text), [], [...syn])).toEqual([]);
       });
       it('normalizes into at least one post with a synthetic id', () => {
         const nodes = extractTweetNodes(JSON.parse(text));

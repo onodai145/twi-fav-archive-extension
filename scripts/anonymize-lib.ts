@@ -14,9 +14,11 @@ const DATE_BASE = Date.UTC(2000, 0, 1); // predates X, so it cannot equal a real
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 0 ? v : null);
 
-// Enum-like fields are copied only when they hold a known value: they are not checked by findLeaks.
+// Enum-like fields are copied only when they hold a known value. findLeaks accepts exactly these values.
 const MEDIA_TYPES = ['photo', 'video', 'animated_gif'];
 const CONTENT_TYPES = ['video/mp4', 'application/x-mpegURL'];
+const MEDIA_TYPE_FALLBACK = 'unknown';
+const CONTENT_TYPE_FALLBACK = 'application/octet-stream';
 const oneOf = (v: unknown, allowed: string[], fallback: string): string =>
   typeof v === 'string' && allowed.includes(v) ? v : fallback;
 
@@ -131,14 +133,14 @@ export function anonymizeResponse(json: unknown): AnonymizeResult {
             const mid = str(m.id_str);
             const synId = mid ? mediaId(mid) : undefined;
             const n = mid ? medias.n(mid) : 0;
-            const o: RawNode = { ...(synId ? { id_str: synId } : {}), type: oneOf(m.type, MEDIA_TYPES, 'unknown') };
+            const o: RawNode = { ...(synId ? { id_str: synId } : {}), type: oneOf(m.type, MEDIA_TYPES, MEDIA_TYPE_FALLBACK) };
             const thumb = str(m.media_url_https);
             if (thumb) o.media_url_https = `https://pbs.twimg.com/media/MEDIA${files.n(thumb)}.jpg`;
             if (Array.isArray(m.video_info?.variants)) {
               o.video_info = {
                 variants: m.video_info.variants.map((v: RawNode) => {
                   const url = str(v?.url);
-                  const ct = oneOf(v?.content_type, CONTENT_TYPES, 'application/octet-stream');
+                  const ct = oneOf(v?.content_type, CONTENT_TYPES, CONTENT_TYPE_FALLBACK);
                   const synUrl =
                     ct === 'video/mp4'
                       ? `https://video.twimg.com/ext_tw_video/${n}/vid/avc1/1280x720/V${files.n(url ?? '')}.mp4`
@@ -166,25 +168,76 @@ export function anonymizeResponse(json: unknown): AnonymizeResult {
   const nodes = extractTweetNodes(json).map((n) => project(n));
   return {
     output: { data: { fixture_nodes: nodes } },
-    originals: [...originals].filter((o) => o.length >= 4),
+    originals: [...originals],
     syntheticIds: [...synthetic],
   };
 }
 
-const CREDENTIAL = /(bearer\s|ct0=|auth_token|x-csrf|authorization|cookie)/i;
+// What anonymizeResponse may write, per key. The digits are bounded so that a real id cannot pass as a counter.
+const CONTAINER_KEYS = new Set([
+  'data', 'fixture_nodes', 'core', 'user_results', 'result', 'legacy', 'entities', 'hashtags', 'urls', 'extended_entities',
+  'media', 'video_info', 'variants', 'note_tweet', 'note_tweet_results', 'quoted_status_result',
+]);
+const ID_KEYS = new Set(['rest_id', 'id_str', 'quoted_status_id_str']);
+const ENUMS = new Map([
+  ['type', new Set([...MEDIA_TYPES, MEDIA_TYPE_FALLBACK])],
+  ['content_type', new Set([...CONTENT_TYPES, CONTENT_TYPE_FALLBACK])],
+]);
+const PATTERNS = new Map([
+  ['screen_name', /^user_\d{1,6}$/],
+  ['name', /^User \d{1,6}$/],
+  ['full_text', /^sample text \d{1,6}$/],
+  ['text', /^(?:topic|sample long text )\d{1,6}$/], // hashtags and note_tweet
+  ['created_at', /^(?:Sun|Mon|Tue|Wed|Thu|Fri|Sat) Jan \d{2} \d{2}:\d{2}:\d{2} \+0000 2000$/],
+  ['expanded_url', /^https:\/\/example\.com\/\d{1,6}$/],
+  ['media_url_https', /^https:\/\/pbs\.twimg\.com\/media\/MEDIA\d{1,6}\.jpg$/],
+  ['url', /^https:\/\/video\.twimg\.com\/ext_tw_video\/\d{1,6}\/(?:vid\/avc1\/1280x720\/V\d{1,6}\.mp4|pl\/P\d{1,6}\.m3u8)$/],
+]);
+const MAX_BITRATE = 1_000_000_000; // far below any real id
 
-/** Returns the kinds of leak found (never the leaked value itself). */
-export function findLeaks(outputText: string, originals: string[], syntheticIds: string[]): string[] {
-  const found = new Set<string>();
-  for (const o of originals) {
-    // Also match the JSON-escaped form: newlines, quotes and backslashes are rewritten in JSON text.
-    const escaped = JSON.stringify(o).slice(1, -1);
-    if (o.length >= 4 && (outputText.includes(o) || outputText.includes(escaped))) found.add('original_value');
+/**
+ * Checks every key and value of the parsed output: only synthetic values and known enum values may remain, and no
+ * value may equal an original one. Returns "<kind> at <JSON path>", never the leaked value (or an unknown key).
+ */
+export function findLeaks(output: unknown, originals: string[], syntheticIds: string[]): string[] {
+  const found: string[] = [];
+  const real = new Set(originals);
+  const ids = new Set(syntheticIds);
+
+  function checkString(value: string, key: string, path: string): void {
+    const allowed = ENUMS.get(key);
+    if (allowed) {
+      if (!allowed.has(value)) found.push(`unexpected_string at ${path}`);
+      return; // a known enum value says nothing about the input, even if a hashtag happens to equal it
+    }
+    if (real.has(value)) found.push(`original_value at ${path}`);
+    if (ID_KEYS.has(key)) {
+      if (!ids.has(value)) found.push(`unknown_id at ${path}`);
+    } else if (!PATTERNS.get(key)?.test(value)) {
+      found.push(`unexpected_string at ${path}`);
+    }
   }
-  const allowed = new Set(syntheticIds);
-  for (const m of outputText.match(/\d{15,}/g) ?? []) {
-    if (!allowed.has(m)) found.add('unknown_long_number');
+
+  /** `key` is the closest object key; array elements are checked as values of the array's key. */
+  function walk(value: unknown, key: string, path: string): void {
+    if (typeof value === 'string') {
+      checkString(value, key, path);
+    } else if (Array.isArray(value)) {
+      value.forEach((v, i) => walk(v, key, `${path}[${i}]`));
+    } else if (value !== null && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value)) {
+        const known = CONTAINER_KEYS.has(k) || ID_KEYS.has(k) || ENUMS.has(k) || PATTERNS.has(k) || k === 'favorited' || k === 'bitrate';
+        if (known) walk(v, k, `${path}.${k}`);
+        else found.push(`unexpected_key at ${path}.<unknown>`); // the key itself may be real content
+      }
+    } else {
+      const ok =
+        (key === 'favorited' && typeof value === 'boolean') ||
+        (key === 'bitrate' && typeof value === 'number' && value >= 0 && value < MAX_BITRATE);
+      if (!ok) found.push(`unexpected_value at ${path}`);
+    }
   }
-  if (CREDENTIAL.test(outputText)) found.add('credential_marker');
-  return [...found];
+
+  walk(output, '', '$');
+  return found;
 }

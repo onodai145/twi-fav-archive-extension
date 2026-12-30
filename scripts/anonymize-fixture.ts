@@ -26,7 +26,7 @@ function main(): number {
   }
   const { output, originals, syntheticIds } = anonymizeResponse(json);
   const text = JSON.stringify(output, null, 2);
-  const leaks = findLeaks(text, originals, syntheticIds);
+  const leaks = findLeaks(JSON.parse(text), originals, syntheticIds);
   if (leaks.length > 0) {
     console.error(`leak check failed: ${leaks.join(', ')}. Nothing was written.`);
     return 1;
