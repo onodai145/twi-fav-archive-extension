@@ -127,6 +127,7 @@ extension/
 | GIF | `animated_gif`、MP4のまま保存 |
 | メディア数 | 上限を置かない（PoCで9枚の投稿を確認）。種別はメディアごとに判定する（画像と動画の混在あり） |
 | 引用 | `quoted_post_id` と URL のみ。引用先メディアは取得しない |
+| リポスト | 元の投稿として扱う（`2026-12-30-repost-like-design.md`） |
 | 欠損 | `null` または欠損フラグ。補完しない。`account_id` は `null` |
 | ID | すべて文字列で保持 |
 
