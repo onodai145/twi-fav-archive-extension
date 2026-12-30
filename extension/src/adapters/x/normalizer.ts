@@ -85,7 +85,10 @@ export function normalizeTweet(node: RawNode, capturedAt: string): SeenPost | nu
     .map((u: RawNode) => nonEmpty(u?.expanded_url))
     .filter((u: string | null): u is string => u !== null);
 
-  const rawMedia: RawNode[] = l.extended_entities?.media ?? l.entities?.media ?? [];
+  const mediaList: unknown = l.extended_entities?.media ?? l.entities?.media;
+  const rawMedia: RawNode[] = (Array.isArray(mediaList) ? mediaList : []).filter(
+    (m): m is RawNode => !!m && typeof m === 'object' && !Array.isArray(m),
+  );
 
   const post: Post = {
     schema_version: SCHEMA_VERSION,

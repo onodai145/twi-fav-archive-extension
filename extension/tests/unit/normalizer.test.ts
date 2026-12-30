@@ -98,4 +98,15 @@ describe('normalizeTweet', () => {
     const n = rawTweet({ legacy: { extended_entities: { media: [photoEntity('50', 'M.jpg'), v] } } });
     expect(normalizeTweet(n, AT)!.post.media.map((m) => m.type)).toEqual(['photo', 'video']);
   });
+  it('does not throw on malformed media containers', () => {
+    for (const media of [{}, 'x']) {
+      const n = rawTweet({ legacy: { extended_entities: { media } } });
+      expect(normalizeTweet(n, AT)!.post.media).toEqual([]);
+    }
+  });
+  it('skips non-object media elements', () => {
+    const n = rawTweet({ legacy: { extended_entities: { media: [null, 'x', photoEntity('60', 'Z.jpg')] } } });
+    const media = normalizeTweet(n, AT)!.post.media;
+    expect(media.map((m) => m.media_id)).toEqual(['60']);
+  });
 });
