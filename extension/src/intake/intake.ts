@@ -2,7 +2,7 @@ import { validateMediaUrl } from '../archive/paths';
 import type { Post, PostMedia, SeenPost } from '../archive/types';
 import type { PostCache } from '../cache/post-cache';
 import type { DiagnosticEvent } from '../diagnostics/types';
-import { captureKey, intakeTx, jobIds, mediaKey, newJob, postKey, type ArchiveDb, type IntakeTx } from '../storage/db';
+import { captureKey, intakeTx, jobIds, mediaKey, newJob, postKey, type ArchiveDb, type CaptureRecord, type IntakeTx } from '../storage/db';
 import type { Settings } from '../storage/settings';
 
 export interface IntakeDeps {
@@ -70,6 +70,13 @@ async function writePostGraph(tx: IntakeTx, post: Post, settings: Settings, nowI
   }
 }
 
+/** Same end state as a like that was skipped from the start: nothing is stored. A saved post is kept. */
+async function dropUnresolved(tx: IntakeTx, cap: CaptureRecord): Promise<void> {
+  await tx.objectStore('captures').delete(cap.key);
+  const postRec = await tx.objectStore('posts').get(postKey(cap.post_id));
+  if (postRec && postRec.post === null) await tx.objectStore('posts').delete(postRec.key);
+}
+
 export async function handleLikeObserved(deps: IntakeDeps, ev: LikeEvent): Promise<IntakeOutcome> {
   const settings = await deps.getSettings();
   if (!settings.autoSave) return 'disabled';
@@ -84,30 +91,31 @@ export async function handleLikeObserved(deps: IntakeDeps, ev: LikeEvent): Promi
     await tx.done;
     return 'already_captured';
   }
-  if (!seen) {
+  const postRec = await tx.objectStore('posts').get(postKey(ev.postId));
+  const alreadySaved = !!postRec?.post; // saved earlier from another container
+  if (!seen && !alreadySaved) {
     if (!existing) {
       await tx.objectStore('captures').put({
         key: capKey, cookie_store_id: cookie, post_id: ev.postId, source: 'like_event',
         first_detected_at: ev.observedAt, unresolved: true,
       });
-      const postRec = await tx.objectStore('posts').get(postKey(ev.postId));
-      if (!postRec) {
-        await tx.objectStore('posts').put({
-          key: postKey(ev.postId), post_id: ev.postId, post: null, status: 'unresolved',
-          result_seq: 0, last_result: null, created_at: now.toISOString(), updated_at: now.toISOString(),
-        });
-      }
+    }
+    if (!postRec) {
+      await tx.objectStore('posts').put({
+        key: postKey(ev.postId), post_id: ev.postId, post: null, status: 'unresolved',
+        result_seq: 0, last_result: null, created_at: now.toISOString(), updated_at: now.toISOString(),
+      });
     }
     await tx.done;
     return 'unresolved';
   }
-  if (skippedBySetting(seen.post, settings)) {
+  if (seen && skippedBySetting(seen.post, settings)) {
+    if (existing) await dropUnresolved(tx, existing);
     await tx.done;
     return 'skipped_by_setting';
   }
-  const postRec = await tx.objectStore('posts').get(postKey(ev.postId));
-  const alreadySaved = !!postRec?.post; // saved earlier from another container
-  if (!alreadySaved) {
+  const captured = seen && !alreadySaved;
+  if (captured) {
     await writePostGraph(tx, { ...seen.post, like_observed_at: ev.observedAt }, settings, now.toISOString(), now.getTime());
   }
   await tx.objectStore('captures').put({
@@ -115,7 +123,7 @@ export async function handleLikeObserved(deps: IntakeDeps, ev: LikeEvent): Promi
     first_detected_at: existing?.first_detected_at ?? ev.observedAt, unresolved: false,
   });
   await tx.done;
-  if (alreadySaved) return 'already_captured';
+  if (!captured) return 'already_captured';
   reportGaps(deps, seen);
   return existing ? 'resolved' : 'created';
 }
@@ -135,7 +143,7 @@ export async function handlePostsSeen(
   const cookie = ev.cookieStoreId ?? 'default';
   let resolved = 0;
   for (const s of ev.seen) {
-    if (s.favorited !== true || skippedBySetting(s.post, settings)) continue;
+    if (s.favorited !== true) continue;
     try {
       if (await resolveSeen(deps, s, cookie, settings, now)) resolved += 1;
     } catch {
@@ -153,6 +161,11 @@ async function resolveSeen(deps: IntakeDeps, s: SeenPost, cookie: string, settin
   try {
     const cap = await tx.objectStore('captures').get(captureKey(cookie, s.post.post_id));
     if (!cap || !cap.unresolved) {
+      await tx.done;
+      return false;
+    }
+    if (skippedBySetting(s.post, settings)) {
+      await dropUnresolved(tx, cap);
       await tx.done;
       return false;
     }

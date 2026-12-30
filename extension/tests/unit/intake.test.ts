@@ -19,13 +19,14 @@ async function setup(settings: Partial<Settings> = {}) {
   const db = await testDb();
   const cache = new PostCache(new MemoryStore());
   const diags: DiagnosticEvent[] = [];
+  let current: Settings = { ...DEFAULT_SETTINGS, ...settings };
   const deps: IntakeDeps = {
     onDiagnostic: (d) => { diags.push(d); },
-    db, cache, getSettings: async () => ({ ...DEFAULT_SETTINGS, ...settings }), now: () => new Date('2026-12-29T09:01:00Z'),
+    db, cache, getSettings: async () => current, now: () => new Date('2026-12-29T09:01:00Z'),
   };
   const like = (postId = ID, cookieStoreId: string | null = 'firefox-default') =>
     handleLikeObserved(deps, { postId, tabId: 1, cookieStoreId, requestId: 'r', observedAt: '2026-12-29T09:00:30Z' });
-  return { db, cache, deps, like, diags };
+  return { db, cache, deps, like, diags, configure: (s: Partial<Settings>) => { current = { ...current, ...s }; } };
 }
 const jobIds = async (db: Awaited<ReturnType<typeof testDb>>) => (await db.getAll('jobs')).map((j) => j.id).sort();
 
@@ -96,6 +97,22 @@ describe('handleLikeObserved', () => {
     expect((await db.get('jobs', job.id))!.state).toBe('completed');
   });
 
+  it('stores a resolved capture on a cache miss when the post was already saved from another container', async () => {
+    const { db, cache, like } = await setup();
+    await like(ID, 'container-b'); // unresolved: nothing is saved yet
+    await cache.putMany(1, [seenPost(ID)]);
+    await like(ID, 'container-a');
+    const jobs = await db.getAll('jobs');
+    await cache.removeTab(1);
+
+    expect(await like(ID, 'container-c')).toBe('already_captured');
+    expect(await db.get('captures', captureKey('container-c', ID))).toMatchObject({ unresolved: false, first_detected_at: '2026-12-29T09:00:30Z' });
+    expect(await like(ID, 'container-b')).toBe('already_captured');
+    expect(await db.get('captures', captureKey('container-b', ID))).toMatchObject({ unresolved: false });
+    expect(await db.getAll('jobs')).toEqual(jobs);
+    expect((await db.get('posts', postKey(ID)))!.post).not.toBeNull();
+  });
+
   it('marks media excluded by settings as unsupported and creates no job for them', async () => {
     const { db, cache, like } = await setup({ saveImages: false });
     await cache.putMany(1, [seenPost(ID, { media: [media('m1')] })]);
@@ -154,9 +171,61 @@ describe('handlePostsSeen', () => {
     expect(await db.getAll('jobs')).toEqual([]);
   });
 
-  it('does nothing extra when auto-save is off', async () => {
-    const { deps } = await setup({ autoSave: false });
-    expect(await handlePostsSeen(deps, { tabId: 1, cookieStoreId: null, seen: [seenPost(ID, {}, true)] })).toBe(0);
+  it('does not resolve an earlier like while auto-save is off', async () => {
+    const { db, deps, like, configure } = await setup();
+    await like();
+    configure({ autoSave: false });
+    const ev = { tabId: 1, cookieStoreId: 'firefox-default', seen: [seenPost(ID, {}, true)] };
+    expect(await handlePostsSeen(deps, ev)).toBe(0);
+    expect(await db.getAll('jobs')).toEqual([]);
+    expect((await db.get('captures', captureKey('firefox-default', ID)))!.unresolved).toBe(true);
+    configure({ autoSave: true }); // the same event resolves it once auto-save is back on
+    expect(await handlePostsSeen(deps, ev)).toBe(1);
+  });
+});
+
+describe('an unresolved text-only post while saveTextOnly is off', () => {
+  const show = (deps: IntakeDeps, cookieStoreId = 'firefox-default') =>
+    handlePostsSeen(deps, { tabId: 1, cookieStoreId, seen: [seenPost(ID, {}, true)] });
+
+  it.each([
+    ['liked again with a cache hit', async ({ cache, like }: Awaited<ReturnType<typeof setup>>) => {
+      await cache.putMany(1, [seenPost(ID)]);
+      expect(await like()).toBe('skipped_by_setting');
+    }],
+    ['seen as already liked', async ({ deps }: Awaited<ReturnType<typeof setup>>) => {
+      expect(await show(deps)).toBe(0);
+    }],
+  ])('leaves nothing behind when it is %s, and a later like counts as new', async (_n, act) => {
+    const ctx = await setup({ saveTextOnly: false });
+    expect(await ctx.like()).toBe('unresolved');
+    await act(ctx);
+    for (const store of ['captures', 'posts', 'media', 'jobs'] as const) expect(await ctx.db.getAll(store)).toEqual([]);
+    expect(ctx.diags).toEqual([]);
+
+    ctx.configure({ saveTextOnly: true });
+    await ctx.cache.putMany(1, [seenPost(ID)]);
+    expect(await ctx.like()).toBe('created');
+  });
+  it('keeps a post that another container already saved', async () => {
+    const { db, cache, deps, like, configure } = await setup();
+    await like(ID, 'container-b');
+    await cache.putMany(1, [seenPost(ID)]);
+    await like(ID, 'container-a');
+    configure({ saveTextOnly: false });
+    expect(await show(deps, 'container-b')).toBe(0);
+    expect((await db.getAll('captures')).map((c) => c.cookie_store_id)).toEqual(['container-a']);
+    expect((await db.get('posts', postKey(ID)))!.post).not.toBeNull();
+    expect(await jobIds(db)).toEqual([`post:${ID}`]);
+  });
+  it('lists the post as pending again when another container still waits for it', async () => {
+    const { db, cache, deps, like } = await setup({ saveTextOnly: false });
+    await like(ID, 'container-a');
+    await like(ID, 'container-b');
+    await show(deps, 'container-a'); // removes the shared placeholder
+    await cache.removeTab(1);
+    expect(await like(ID, 'container-b')).toBe('unresolved');
+    expect(await db.get('posts', postKey(ID))).toMatchObject({ post: null, status: 'unresolved' });
   });
 });
 
