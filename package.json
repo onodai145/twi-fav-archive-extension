@@ -11,7 +11,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "anonymize": "tsx scripts/anonymize-fixture.ts",
-    "verify:manifest": "tsx scripts/verify-manifest.ts"
+    "verify:manifest": "tsx scripts/verify-manifest.ts",
+    "sign": "tsx scripts/sign.ts"
   },
   "dependencies": {
     "idb": "^8.0.4"
@@ -22,6 +23,7 @@
     "tsx": "^4.23.18",
     "typescript": "^7.1.2",
     "vitest": "^5.1.2",
+    "web-ext": "10.10.0",
     "wxt": "^0.21.5"
   }
 }

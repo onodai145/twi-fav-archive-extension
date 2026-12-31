@@ -2,4 +2,8 @@ node_modules/
 .output/
 .wxt/
 raw-captures/
+dist/
+.web-extension-id
+.amo-upload-uuid
+.env
 *.log
