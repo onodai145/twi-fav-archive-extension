@@ -27,12 +27,12 @@ unset WEB_EXT_API_KEY WEB_EXT_API_SECRET
 - 承認待ちで時間切れになった場合は、開発者ページの自分のアドオンから `.xpi` をダウンロードする。
 - **提出のたびに `package.json` の `version` を上げる。** 同じ番号の再提出は拒否されると考えられる（未確認）。
 
-### 初回が `npm run sign` で通らない場合（未確認のため）
+### 初回が `npm run sign` で通らない場合
 
-開発者ページの「Submit a New Add-on」で「On your own」を選び、次の2つをアップロードする。ソースのZIPは `npm run sign` が作成済みのものを使う。
+web-extのソースを読む限り、IDを指定した初回の提出も `npm run sign` で通る見込みだが、実行はしていない。通らない場合は、開発者ページの「Submit a New Add-on」で「On your own」を選び、次の2つをアップロードする。ソースのZIPは `npm run sign` が作成済みのものを使う。
 
 ```sh
-(cd .output/firefox-mv3 && zip -r ../../dist/x-like-archive-extension.zip .)
+(cd .output/firefox-mv3 && zip -r ../../dist/x-like-archive-extension.zip . -x '.*')
 ```
 
 - 拡張機能：`dist/x-like-archive-extension.zip`
@@ -40,13 +40,19 @@ unset WEB_EXT_API_KEY WEB_EXT_API_SECRET
 
 ## 3. 一時的なアドオンからの移行
 
-**一時的なアドオン内の記録（重複防止、保留）は引き継げない可能性がある。** 保存済みのファイルは残る。移行後に保存済みの投稿へいいねし直すと、`(1)` の付いたファイルができる。
+一時的なアドオンを削除すると、標準の設定では拡張機能内の記録（重複防止、保留、件数）が消える。次の2つの設定を有効にすると、同じIDの署名版へ引き継げる見込み（未確認）。設定の説明は [Testing persistent and restart features](https://extensionworkshop.com/documentation/develop/testing-persistent-and-restart-features/)。
 
-1. ポップアップで「待機」「処理中」「保留」が0であることを確認する。保留が残っていれば、自分の「いいね」一覧を開いて解決する。
-2. `about:debugging#/runtime/this-firefox` で、一時的なアドオンを削除する。
-3. `about:addons` の歯車アイコン →「ファイルからアドオンをインストール」で `dist/` の `.xpi` を選ぶ。
-4. 拡張機能の「権限」で、4つのホストがオンになっていることを確認する。
-5. 開いているXのタブを再読み込みする。
+1. ポップアップで「待機」「処理中」「保留」「失敗」が0であることを確認し、「成功」の件数を控える。保留が残っていれば、自分の「いいね」一覧を開いて解決する。
+2. `about:config` で次の2つを `true` にする。**この後、手順4が終わるまでFirefoxを終了しない**（終了すると一時的なアドオンが消える）。
+   - `extensions.webextensions.keepStorageOnUninstall`
+   - `extensions.webextensions.keepUuidOnUninstall`
+3. `about:debugging#/runtime/this-firefox` で、一時的なアドオンを削除する。
+4. `about:addons` の歯車アイコン →「ファイルからアドオンをインストール」で `dist/` の `.xpi` を選ぶ。
+5. ポップアップの「成功」の件数が、手順1と同じであることを確認する。
+6. `about:config` で、手順2の2つを元に戻す。
+7. 拡張機能の「権限」で、4つのホストがオンになっていることを確認し、開いているXのタブを再読み込みする。
+
+手順5で件数が0になった場合、記録は引き継げていない。保存済みのファイルは残る。その場合、保存済みの投稿へいいねし直すと、`(1)` の付いたファイルができる。
 
 ## 4. インストール後の確認
 
