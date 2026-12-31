@@ -86,6 +86,14 @@ OSのネットワークを切ると、Firefoxがダウンロードを取り消�
 | F3 | `post.json`、ログ、診断に認証情報・Cookie・CSRFトークンが含まれない | 含まれない | |
 | F4 | ここまでの項目の後で、IndexedDBの `posts`・`media`・`captures`・`jobs`、ダウンロードフォルダーの `XArchive/posts/`、`storage.local` を確認する | 投稿IDがあるのは、いいねした投稿だけ（表示しただけの投稿はない。`post.json` と `posts` の `quoted_post_id`・`quoted_post_url` は除く）。どこにもCookie・トークンが含まれない。`storage.local` は設定だけ。表示した投稿のキャッシュは `storage.session`（メモリー上）にだけある | |
 
+## 署名版の確認
+
+2026-12-31に非公開で署名した0.1.0を、2027-01-01にインストールして確認した（Firefox 162.0.2、手順は `docs/install.md`）。
+
+- 一時的なアドオンからの記録の引き継ぎに成功した。
+- Firefoxを再起動しても拡張機能が残り、再起動後も保存できた。
+- 再起動をまたぐリトライ（D1、G3）は未確認。
+
 ## 結果の扱い
 
 - 不合格の項目は、再現手順と診断（本文を含まない）を記録し、`docs/poc-findings.md` の「未確認事項」に追記するか、修正タスクを起こす。
